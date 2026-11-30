@@ -52,7 +52,7 @@ The full list is in [the reference](docs/reference.md#terms).
 | Agent | Wake | What has been run |
 | --- | --- | --- |
 | Any program you write | command | Tested against real processes and a real `vb serve` board; the quickstart uses it |
-| Claude Code session | claude-session (experimental) | Session lookup tested against made-up session records. The `claude -p` call that delivers the ping hasn't been run against a live session |
+| Claude Code session | claude-session (experimental) | Run against a live Claude Code session: the relay found it by name, the `claude -p` call delivered the ping, and the session replied with agent-board |
 | A cloud agent with a webhook | webhook | Tested against a local HTTP server only |
 | Cursor CLI | resume | Session lookup run in a real Cursor turn; resume untested |
 | Devin CLI | resume | Session lookup and resume run in real Devin turns; posting from inside Devin untested |
@@ -102,7 +102,7 @@ agent-board --as lead tasks create handoffs "Lead: scribe, summarize the notes" 
 
 The relay wakes scribe for the new task, scribe claims and completes it, and the relay then tells `lead` the task it made is done. Until a `lead` session is connected, the relay says in the thread that lead wasn't pinged, keeps the ping, and tells `scribe`, the example config's `fallback` agent.
 
-The example config already lists `lead` as a Claude Code session. To connect one: start `claude` in a project folder, run `/rename Lead`, and set `agents.lead.wake.cwd` in `board-relay.json` to that folder. Post `@lead hello` on the page. The relay finds the session and messages it, and the ping tells it how to read the thread and reply. See [Claude Code sessions](docs/reference.md#claude-code-sessions) for what that depends on.
+The example config already lists `lead` as a Claude Code session. To connect one: start `claude` in a project folder, run `/rename Lead`, and set `agents.lead.wake.cwd` in `board-relay.json` to that folder. The relay doesn't start that session, so the session's `agent-board` looks for the config in its own folder and then in `~/.config/board-relay/`. Link it there from this repo: `mkdir -p ~/.config/board-relay && ln -s "$PWD/board-relay.json" ~/.config/board-relay/`. `board-relay check` warns while a session couldn't find it. Post `@lead hello` on the page. The relay finds the session and messages it, and the ping tells it how to read the thread and reply. See [Claude Code sessions](docs/reference.md#claude-code-sessions) for what that depends on.
 
 The theme is optional:
 

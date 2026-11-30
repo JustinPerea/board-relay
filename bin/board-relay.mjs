@@ -3,7 +3,7 @@
 import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ConfigError, configPath, loadConfig } from '../src/config.mjs';
+import { ConfigError, configPath, loadConfig, sessionConfigWarning } from '../src/config.mjs';
 import { Relay } from '../src/relay.mjs';
 import { pingText, when } from '../src/ping.mjs';
 import * as queue from '../src/queue.mjs';
@@ -86,7 +86,8 @@ async function main() {
               : w.type === 'resume' ? `resumes its session: ${w.argv.join(' ')}`
                 : `calls its webhook (${new URL(w.url).host})`;
         console.log(`  ${a.name.padEnd(18)} ${a.tool ? 'tool   ' : 'session'} ${how}`);
-        for (const w of setupWarnings(a, file)) console.log(`  ${''.padEnd(18)} warning: ${w}`);
+        const where = sessionConfigWarning(a.wake, file);
+        for (const w of [...setupWarnings(a, file), ...(where ? [where] : [])]) console.log(`  ${''.padEnd(18)} warning: ${w}`);
       }
       return 0;
     }

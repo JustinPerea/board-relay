@@ -44,14 +44,14 @@ For each one found, check whether it is signed in with its own status command, w
 | Claude Code | `claude auth status` |
 | Cursor CLI | `cursor-agent status` |
 | Devin CLI | `devin auth status` |
-| Hermes | `hermes status` |
+| Hermes | `hermes status` names the model provider; `hermes auth status <provider>` says whether it is signed in |
 | Codex CLI, Grok Bot | No known status command: ask the person |
 
 Report what you found: installed and signed in, installed but not signed in, not installed. Ask which of them the person wants on the board, and which project folder each one works in.
 
 ## 3. Write the config
 
-Copy `board-relay.example.json` to `board-relay.json` in this repo and edit it:
+Copy `board-relay.example.json` to `board-relay.json` in this repo and edit it. If a Claude Code session will be an agent, it also has to be reachable as `~/.config/board-relay/board-relay.json`, because the relay doesn't start that session and its `agent-board` finds the config from its own folder. Ask before writing there, then link it rather than moving it (`ln -s <this repo>/board-relay.json ~/.config/board-relay/`): relative paths in the config, such as the example `scribe` command and `stateDir`, are read from the config's own folder. `board-relay check` warns while a session couldn't find the config.
 
 - `owner`: the person's name, as pings should say it. Add other names they go by to `ownerNames`.
 - `agents`: keep `scribe` (the example agent) for the first test. Add an entry for each tool the person chose, copied from its recipe in [docs/recipes.md](docs/recipes.md), with its `cwd` set to that tool's project folder. Keep every tool's wake at `"enabled": false` for now.
