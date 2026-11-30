@@ -19,7 +19,6 @@ jobs:
         # the lowest Node package.json allows, exactly, and the newest 22
         node: ['22.20.0', '22']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,5 +27,9 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
           cache: npm
+      # Time limits on the steps, not the job: a job's limit also counts time spent waiting for a runner, and
+      # macOS jobs have been cancelled after 15 minutes in the queue without starting.
       - run: npm ci
+        timeout-minutes: 5
       - run: npm test
+        timeout-minutes: 10
