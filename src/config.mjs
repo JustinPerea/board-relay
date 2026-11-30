@@ -61,11 +61,12 @@ export function sessionConfigWarning(wake, file) {
   const used = real(file);
   const found = wake.cwd ? configPath(null, {}, wake.cwd) : USER_CONFIG;
   if (real(found) === used) return null;
-  const link = `link it there: mkdir -p ${dirname(USER_CONFIG)} && ln -s ${used} ${USER_CONFIG}`;
+  const q = (p) => `'${p.replaceAll("'", "'\\''")}'`;
+  const link = `link it there: mkdir -p ${q(dirname(USER_CONFIG))} && ln -sf ${q(used)} ${q(USER_CONFIG)}`;
   const fix = found !== USER_CONFIG
     ? `the session's folder has its own ${found}, which agent-board reads first: remove it, or make it a link to this config`
     : existsSync(USER_CONFIG)
-      ? `agent-board there reads ${USER_CONFIG}, a different config: replace it with a link to this one (ln -sf ${used} ${USER_CONFIG})`
+      ? `agent-board there reads ${USER_CONFIG}, a different config: replace it with a link to this one (ln -sf ${q(used)} ${q(USER_CONFIG)})`
       : `agent-board there finds no config, so the session couldn't read or reply: ${link}`;
   return wake.cwd ? fix
     : `the session is found by name, so its folder isn't known here. Unless that folder holds this config, ${fix}`;
@@ -87,7 +88,9 @@ export function loadConfig(path) {
     if (error.code === 'ENOENT') throw new ConfigError(`no config at ${path}. Copy board-relay.example.json to board-relay.json and edit it.`);
     throw new ConfigError(`${path} is not valid JSON: ${error.message}`);
   }
-  return normalize(raw, dirname(path));
+  // Relative paths are read from the folder the file really is in, so a link to the config (the usual way to make
+  // it reachable as ~/.config/board-relay/board-relay.json) behaves like the config itself.
+  return normalize(raw, dirname(realpathSync(path)));
 }
 
 /** A checked, filled-in copy of a parsed config. Throws ConfigError naming the first problem. Pure. */

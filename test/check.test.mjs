@@ -55,7 +55,7 @@ test('board-relay check warns when a Claude Code session would not find this con
 
     // No user config yet: sessions outside the relay's folder find nothing.
     let block = check();
-    assert.match(block('far'), /warning: agent-board there finds no config.*ln -s /);
+    assert.match(block('far'), /warning: agent-board there finds no config.*ln -sf /);
     assert.match(block('named'), /warning: the session is found by name.*finds no config/);
     assert.match(block('own'), /warning: the session's folder has its own .*own.board-relay\.json/);
     for (const name of ['near', 'linked', 'off', 'cmd']) assert.doesNotMatch(block(name), /warning/, name);
@@ -71,6 +71,43 @@ test('board-relay check warns when a Claude Code session would not find this con
     block = check();
     for (const name of ['far', 'named', 'near', 'linked']) assert.doesNotMatch(block(name), /warning/, name);
     assert.match(block('own'), /warning: the session's folder has its own/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a config read through a link takes relative paths from the folder the file really is in', async () => {
+  const { loadConfig } = await import('../src/config.mjs');
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'br-link-')));
+  try {
+    const real = join(dir, 'repo');
+    const links = join(dir, 'links');
+    for (const d of [real, links]) mkdirSync(d);
+    writeFileSync(join(real, 'board-relay.json'), JSON.stringify({ agents: { s: { wake: { type: 'command', argv: ['node', 'x.mjs'] } } } }));
+    symlinkSync(join(real, 'board-relay.json'), join(links, 'board-relay.json'));
+    assert.equal(loadConfig(join(links, 'board-relay.json')).stateDir, join(real, '.board-relay'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the link command check prints repairs a dangling link and survives a quote in the path', () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "br-it's-")));
+  try {
+    const home = join(dir, 'home');
+    const userDir = join(home, '.config', 'board-relay');
+    const here = join(dir, 'relay');
+    for (const d of [userDir, here]) mkdirSync(d, { recursive: true });
+    symlinkSync(join(dir, 'gone.json'), join(userDir, 'board-relay.json'));
+    const file = join(here, 'board-relay.json');
+    writeFileSync(file, JSON.stringify({ agents: { named: { wake: { type: 'claude-session', name: 'Named' } } } }));
+    const run = () => spawnSync(process.execPath, [resolve('bin/board-relay.mjs'), '--config', file, 'check'],
+      { encoding: 'utf8', env: { ...process.env, HOME: home } });
+    const fix = run().stdout.match(/link it there: (.*)$/m)?.[1];
+    assert.ok(fix, 'check prints a link command');
+    assert.equal(spawnSync('sh', ['-c', fix], { encoding: 'utf8' }).status, 0);
+    assert.equal(realpathSync(join(userDir, 'board-relay.json')), file);
+    assert.doesNotMatch(run().stdout, /warning/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
