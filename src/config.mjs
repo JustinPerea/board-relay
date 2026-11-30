@@ -1,6 +1,6 @@
 // Loads and checks board-relay.json. Everything the relay and agent-board need to know about a
 // particular board lives in this file; nothing about it is built into the code.
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -48,6 +48,24 @@ export function configPath(argvPath, env = process.env, cwd = process.cwd()) {
   } catch {
     return USER_CONFIG;
   }
+}
+
+/**
+ * A Claude Code session isn't started by the relay, so it doesn't get BOARD_RELAY_CONFIG: the agent-board it runs
+ * finds a config from its own folder. Returns why that would not be `file`, the relay's config, or null.
+ */
+export function sessionConfigWarning(wake, file) {
+  if (wake?.type !== 'claude-session') return null;
+  const used = resolve(file);
+  if (wake.cwd) {
+    const found = configPath(null, {}, wake.cwd);
+    if (found === used) return null;
+    return `agent-board in the session's folder would read ${found}${existsSync(found) ? '' : ', which does not exist'}, `
+      + `not this config, so the session couldn't read or reply. Move this config to ${USER_CONFIG}`;
+  }
+  if (used === USER_CONFIG) return null;
+  return `the session is found by name, so its folder isn't known here. Unless that folder holds this config, its `
+    + `agent-board reads ${USER_CONFIG} instead. Move this config there`;
 }
 
 export function configStamp(path) {
