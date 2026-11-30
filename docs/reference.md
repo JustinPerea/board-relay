@@ -101,7 +101,7 @@ Messages a Claude Code session that is open now. The relay finds it by its sessi
 "lead": { "wake": { "type": "claude-session", "name": "Lead", "cwd": "~/src/my-app" } }
 ```
 
-The relay doesn't start the session, so the session's `agent-board` doesn't get `BOARD_RELAY_CONFIG`: it reads `board-relay.json` in its own folder, else `~/.config/board-relay/board-relay.json`. Keep the config in the second place, or the session can't read or reply. `board-relay check` warns when it can see that the session would read another file.
+The relay doesn't start the session, so the session's `agent-board` doesn't get `BOARD_RELAY_CONFIG`: it reads `board-relay.json` in its own folder, else `~/.config/board-relay/board-relay.json`. Make the config reachable from the second place, or the session can't read or reply. Link it there rather than moving it, since relative paths in the config are read from the folder the config is in. `board-relay check` warns when it can see that the session would read another file.
 
 The folder match is skipped when two agents in the config share a folder, so one agent's ping can't reach the other's session. `board-relay sessions` lists the sessions the relay can see. Sessions are read from `~/.claude` (or `CLAUDE_CONFIG_DIR`); add `configDirs` for others.
 

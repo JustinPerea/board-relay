@@ -1,6 +1,6 @@
 // Loads and checks board-relay.json. Everything the relay and agent-board need to know about a
 // particular board lives in this file; nothing about it is built into the code.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
@@ -53,19 +53,22 @@ export function configPath(argvPath, env = process.env, cwd = process.cwd()) {
 /**
  * A Claude Code session isn't started by the relay, so it doesn't get BOARD_RELAY_CONFIG: the agent-board it runs
  * finds a config from its own folder. Returns why that would not be `file`, the relay's config, or null.
+ * Paths are compared by their real location, so a symlink to the config counts as the config.
  */
 export function sessionConfigWarning(wake, file) {
-  if (wake?.type !== 'claude-session') return null;
-  const used = resolve(file);
-  if (wake.cwd) {
-    const found = configPath(null, {}, wake.cwd);
-    if (found === used) return null;
-    return `agent-board in the session's folder would read ${found}${existsSync(found) ? '' : ', which does not exist'}, `
-      + `not this config, so the session couldn't read or reply. Move this config to ${USER_CONFIG}`;
-  }
-  if (used === USER_CONFIG) return null;
-  return `the session is found by name, so its folder isn't known here. Unless that folder holds this config, its `
-    + `agent-board reads ${USER_CONFIG} instead. Move this config there`;
+  if (wake?.type !== 'claude-session' || wake.enabled === false) return null;
+  const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  const used = real(file);
+  const found = wake.cwd ? configPath(null, {}, wake.cwd) : USER_CONFIG;
+  if (real(found) === used) return null;
+  const link = `link it there: mkdir -p ${dirname(USER_CONFIG)} && ln -s ${used} ${USER_CONFIG}`;
+  const fix = found !== USER_CONFIG
+    ? `the session's folder has its own ${found}, which agent-board reads first: remove it, or make it a link to this config`
+    : existsSync(USER_CONFIG)
+      ? `agent-board there reads ${USER_CONFIG}, a different config: replace it with a link to this one (ln -sf ${used} ${USER_CONFIG})`
+      : `agent-board there finds no config, so the session couldn't read or reply: ${link}`;
+  return wake.cwd ? fix
+    : `the session is found by name, so its folder isn't known here. Unless that folder holds this config, ${fix}`;
 }
 
 export function configStamp(path) {

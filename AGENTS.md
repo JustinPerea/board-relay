@@ -51,7 +51,7 @@ Report what you found: installed and signed in, installed but not signed in, not
 
 ## 3. Write the config
 
-Copy `board-relay.example.json` to `board-relay.json` in this repo and edit it. If a Claude Code session will be an agent, the config has to end up in `~/.config/board-relay/board-relay.json` instead, because the relay doesn't start that session and its `agent-board` finds the config from its own folder. Ask before writing there; `board-relay check` warns while a session couldn't find the config.
+Copy `board-relay.example.json` to `board-relay.json` in this repo and edit it. If a Claude Code session will be an agent, it also has to be reachable as `~/.config/board-relay/board-relay.json`, because the relay doesn't start that session and its `agent-board` finds the config from its own folder. Ask before writing there, then link it rather than moving it (`ln -s <this repo>/board-relay.json ~/.config/board-relay/`): relative paths in the config, such as the example `scribe` command and `stateDir`, are read from the config's own folder. `board-relay check` warns while a session couldn't find the config.
 
 - `owner`: the person's name, as pings should say it. Add other names they go by to `ownerNames`.
 - `agents`: keep `scribe` (the example agent) for the first test. Add an entry for each tool the person chose, copied from its recipe in [docs/recipes.md](docs/recipes.md), with its `cwd` set to that tool's project folder. Keep every tool's wake at `"enabled": false` for now.
