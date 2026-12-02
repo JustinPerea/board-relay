@@ -2,7 +2,7 @@
   "outside_source_ok": true,
   "model_call_block": "test/setup/no-live-models.mjs",
   "test_command": "npm test",
-  "setup": "npm ci --no-audit --no-fund",
+  "setup": "npm ci --ignore-scripts --no-audit --no-fund",
   "needs": [
     "listen_localhost",
     "unsandboxed"
