@@ -42,6 +42,13 @@ Requirements: SCHED-01..05 and CARD-01..04 in `.planning/REQUIREMENTS.md`, with 
 - **D-13:** At most one reminder per agent per local day, across relay restarts (a state key per agent with the last day sent). If the relay wasn't running at the set time, it sends on its first tick after that time on the same day, and never for a day already past.
 - **D-14:** `board-relay check` prints the setting (off, or the time and zone, with the next send time) and refuses an invalid time or an unknown time zone.
 
+### Settled after research (Claude, 2026-12-02, within the decisions above)
+- **D-15:** A repeating schedule with `--times N` is remade with `N - sent - skipped` runs left, so it ends where it would have (follows D-07: missed repeats are skipped, not shifted). `until` keeps its original end time.
+- **D-16:** Only schedules whose `by.profile` names an agent in the config are remade. A lost schedule under a profile the config doesn't name is reported like the person's (D-06), because the relay acts only for configured agents (the same rule as `from=` labels in `ARCHITECTURE.md`).
+- **D-17:** Attachments are remade: download them with `vb download`, then attach them to the new schedule. If that fails, the schedule is reported like D-06 rather than remade without its file.
+- **D-18:** Notes for a schedule with a thread (`re` set) go in that thread. A remade channel schedule (no thread yet) is only logged, since its post will arrive as usual. A lost channel schedule that is reported (D-06, D-16) gets one relay line in that channel, because otherwise nobody learns of it. The "sent late" note (D-07) is a reply in the new post's thread once it is sent.
+- **D-19 (restart rule, from research):** `vb whoami --json` returns `expiresAt`, the expiry of the token `vb serve` signs at each start (`setExpirationTime("30d")`, `node_modules/@vercel/board/dist/serve-*.mjs`). A changed `expiresAt` with `source: "vb serve"` is the restart signal. The first probe only records it. Only schedules with `createdAt` before the new start (`expiresAt - 30d`) are remade. An e2e test pins the 30-day constant, so a `@vercel/board` bump that changes it fails loudly.
+
 ### Claude's Discretion
 - Config key names and shape (for example `reminders.answeredCards: { "enabled": true, "at": "09:00", "timeZone": "..." }`), validated in `src/config.mjs` beside `timing`.
 - Ping wording for the reminder and the thread lines for D-04, D-06 and D-07, in the voice of the existing pings in `src/ping.mjs`.
