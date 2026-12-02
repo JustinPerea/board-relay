@@ -45,7 +45,7 @@ findings:
     title: "The reminder can start a headless run for an agent not marked `tool`"
   - id: IN-03
     severity: info
-    disposition: open
+    disposition: fixed
     title: "The reminder's close command names only the first card"
   - id: IN-04
     severity: info
@@ -59,9 +59,9 @@ findings:
     severity: info
     disposition: open
     title: "The twin search compares unfiltered labels with the filtered labels the create sends"
-open: 14
+open: 13
 total: 14
-recorded: 2026-12-02T22:08:34.008Z
+recorded: 2026-12-02T22:23:01.563Z
 ---
 
 # Phase 01: Code Review Disposition
@@ -78,7 +78,7 @@ recorded: 2026-12-02T22:08:34.008Z
 | WR-05 | warning | open | - |
 | IN-01 | info | open | - |
 | IN-02 | info | open | - |
-| IN-03 | info | open | - |
+| IN-03 | info | fixed | 01-REVIEW-FIX.md |
 | IN-04 | info | open | - |
 | IN-05 | info | open | - |
 | IN-06 | info | open | - |
