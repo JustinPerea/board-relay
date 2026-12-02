@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Schedule remake and answered-card reminder
 status: executing
-stopped_at: Phase 1 context gathered
-last_updated: "2026-12-02T21:06:24.411Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-12-02T21:35:55.508Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 01 execution started
-state_head: 75158cf88d0338d13106bf0e722c69b7798775a6
+state_head: 8d4c361d218e8efbaeea572c1ee7b46f53f0edb6
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 2
   percent: 0
 ---
 
@@ -28,8 +28,8 @@ See: .planning/PROJECT.md (updated 2026-12-02)
 ## Current Position
 
 Phase: 01 (Schedule remake and answered-card reminder) — EXECUTING
-Plan: 1 of 3
-Status: Executing Phase 01
+Plan: 3 of 3
+Status: Ready to execute
 Last activity: 2026-12-02 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -44,6 +44,12 @@ Progress: [░░░░░░░░░░] 0%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | - | - | - | - |
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 24min | 3 tasks | 8 files |
+| Phase 01 P02 | 18min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -52,6 +58,11 @@ Progress: [░░░░░░░░░░] 0%
 - `.planning` is tracked and `commit_docs` is true.
 - Source may go to outside workers; the repo is public.
 - Open: build the schedule remake here or raise it upstream (settle in discuss-phase with Justin).
+- [Phase 01]: The board clears `next` when it cancels a schedule, so the plan stores `next` before the cancel
+- [Phase 01]: Schedule text is never stored in state, notes, lines or argv; it goes on stdin and is re-read from the canceled record
+- [Phase 01]: A delivery that fails or throws is retried that day; one that runs past the delivery time limit is not, because it may still arrive
+- [Phase 01]: A retry lists the answered cards again and leaves out closed ones, and checks again that the agent may be woken
+- [Phase 01]: repliedAt is pruned only for keys recorded before the listing, and only after a complete listing
 
 ### Pending Todos
 
@@ -64,6 +75,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-12-02T20:05:01.247Z
-Stopped at: Phase 1 context gathered
-Resume file: .planning/phases/01-schedule-remake-and-answered-card-reminder/01-CONTEXT.md
+Last session: 2026-12-02T21:35:55.103Z
+Stopped at: Completed 01-02-PLAN.md
+Resume file: None

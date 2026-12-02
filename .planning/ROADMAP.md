@@ -21,12 +21,12 @@ This milestone adds the two features `implementation-notes.md` lists as left out
   4. The reminder never starts a tool's run, and `board-relay check` reports the reminder setting.
   5. The README and `docs/reference.md` say what is remade after a restart and what isn't, and document the reminder setting.
 
-**Plans**: 3 plans
+**Plans**: 2/3 plans executed
 
 Plans:
 **Wave 1**
-- [ ] 01-01-PLAN.md — (wave 1) Schedules after a board restart: restart probe, remake under the same profile, late sends, reports, docs, draft upstream issue (SCHED-01..05)
-- [ ] 01-02-PLAN.md — (wave 1) Daily reminder to close answered decision cards: config, ping, check line, docs (CARD-01..04)
+- [x] 01-01-PLAN.md — (wave 1) Schedules after a board restart: restart probe, remake under the same profile, late sends, reports, docs, draft upstream issue (SCHED-01..05)
+- [x] 01-02-PLAN.md — (wave 1) Daily reminder to close answered decision cards: config, ping, check line, docs (CARD-01..04)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 01-03-PLAN.md — (wave 2) Integration: both hooks in one tick, ARCHITECTURE.md, implementation-notes.md, README reminder row, full suite
@@ -37,4 +37,4 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Schedule remake and answered-card reminder | 0/3 | Planned | - |
+| 1. Schedule remake and answered-card reminder | 2/3 | In Progress | - |
