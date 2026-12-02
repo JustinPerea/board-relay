@@ -520,8 +520,9 @@ test('the asks channel gets no relay line: the fallback is told, with a pinned s
   assert.equal(s.board.posts.length, 0);
   assert.equal(s.fb.calls.length, 2);
   const w = when(new Date(Date.parse(mine.next)));
-  assert.equal(s.fb.calls[0].text, `[Board relay, automated. Not Ada's word.]\nThere is task news for \`Ada\` on the board and the ping was not delivered: schedule s1 (${w}) by Ada in \`decisions\` was lost when the board restarted and was not made again (it is Ada's own schedule); the relay posts nothing in \`decisions\`, which holds only decision cards.\nThreads: #decisions\nRead: agent-board --as lead read decisions`);
-  assert.match(s.fb.calls[1].text, /\nThreads: #9\nRead: agent-board --as lead read 9$/);
+  assert.equal(s.fb.calls[0].text, `[Board relay, automated. Not Ada's word.]\nThe relay could not remake schedule s1 (${w}) by Ada in \`decisions\` after the board restarted (it is Ada's own schedule); the relay posts nothing in \`decisions\`, which holds only decision cards. Tell Ada that it is gone, so it can be scheduled again if it is still wanted.`);
+  assert.match(s.fb.calls[1].text, /\nRead: agent-board --as lead read 9$/);
+  for (const c of s.fb.calls) assert.ok(!/ping was not delivered|task news|Threads:/.test(c.text), c.text);
   assert.ok(s.notes.includes('schedule s1 not reported in the asks channel; told lead'));
   noSecret(s);
 });
@@ -800,4 +801,16 @@ test('lostLine and asksWhy for a principal that is not the relay\'s', () => {
   const rec = { id: 's4', by: { profile: 'bob' } };
   assert.match(schedules.lostLine(rec, 'principal', 'W'), /^Relay: schedule s4 \(W\) was lost when the board restarted and was not made again: it was made by a different principal/);
   assert.match(schedules.asksWhy(rec, 'principal', 'W', { asks: 'decisions', owner: 'Ada' }), /\(it was made by a different principal/);
+});
+
+test('the asks-channel notice reaches a command fallback too, through the same sender, and names no schedule text', async () => {
+  const s = setup({ fallback: 'scribe' });
+  s.board.threads['9'] = 'decisions';
+  s.board.add({ by: { profile: 'stranger' }, channel: 'decisions', re: '9', text: SECRET });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(s.fb.calls.length, 1);
+  assert.equal(s.fb.calls[0].agent, 'scribe');
+  assert.match(s.fb.calls[0].text, /^\[Board relay, automated\. Not Ada's word\.\]\nThe relay could not remake schedule s1 \(.*\) by `stranger` in `decisions` after the board restarted \(`stranger` is not an agent in the relay's config\);/);
+  noSecret(s);
 });

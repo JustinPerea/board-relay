@@ -111,8 +111,8 @@ export function lostLine(rec, why, whenText) {
   }
 }
 
-/** The same facts for the fallback agent, who is the reader when the schedule lives in the asks channel: third
- *  person, with no instruction to schedule anything. Ends without a period: tellFallback() adds one. */
+/** The facts for the fallback agent, who is the reader when the schedule lives in the asks channel: third
+ *  person, with no instruction to schedule anything. Ends without a period. */
 export function asksWhy(rec, why, whenText, cfg) {
   const profile = rec.by?.profile;
   const whom = why === 'person' ? cfg.owner : validProfile(profile) ? `\`${profile}\`` : 'an unnamed profile';
@@ -126,8 +126,13 @@ export function asksWhy(rec, why, whenText, cfg) {
     failed: 'the board refused the new schedule',
     ended: 'its remaining sends fell while the board was down',
   }[why];
-  return `schedule ${rec.id} (${whenText}) by ${whom} in \`${cfg.asks}\` was lost when the board restarted and was not made again (${reason}); `
+  return `schedule ${rec.id} (${whenText}) by ${whom} in \`${cfg.asks}\` after the board restarted (${reason}); `
     + `the relay posts nothing in \`${cfg.asks}\`, which holds only decision cards`;
+}
+
+/** The whole notice for the fallback agent: what happened and what to do about it, with no schedule text. */
+export function asksNotice(rec, why, whenText, cfg) {
+  return `The relay could not remake ${asksWhy(rec, why, whenText, cfg)}. Tell ${cfg.owner} that it is gone, so it can be scheduled again if it is still wanted.`;
 }
 
 // ------------------------------------------------------------ hooks
@@ -499,9 +504,7 @@ async function tell(relay, rec, why, whenText) {
       relay.note(`schedule ${rec.id} not reported in the asks channel; no fallback that can be told`);
       return true;
     }
-    const who = validProfile(rec.by?.profile) ? rec.by.profile : cfg.owner;
-    relay.tellFallback(fb, who, [{ kind: 'schedule', who: 'relay', thread: rec.re ?? null, post: null }],
-      asksWhy(rec, why, whenText, cfg), [rec.re != null ? String(rec.re) : cfg.asks]);
+    relay.tellFallbackNotice(fb, asksNotice(rec, why, whenText, cfg), rec.re != null ? String(rec.re) : null);
     relay.note(`schedule ${rec.id} not reported in the asks channel; told ${fb}`);
     return true;
   }

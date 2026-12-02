@@ -346,6 +346,21 @@ export class Relay {
     go?.catch((error) => this.note(`could not tell ${fb}: ${error}`));
   }
 
+  /** Tell the fallback agent something the relay did itself, such as a schedule it could not remake. Unlike
+   *  tellFallback() it says nothing about a ping, and its `Read:` line appears only for a thread id. The send goes
+   *  through serial(), so it never overlaps another delivery to that agent, and it never waits. */
+  tellFallbackNotice(fb, text, thread = null) {
+    const cfg = this.cfg;
+    const wake = cfg.agents[fb]?.wake;
+    if (!wake?.enabled) return;
+    const full = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${text}`
+      + (thread ? `\nRead: ${cfg.agentCommand} --as ${fb} read ${thread}` : '');
+    const send = wake.type === 'claude-session' ? () => this.adapters.claude.deliver(fb, full, cfg)
+      : wake.type === 'command' ? () => this.adapters.command.deliver(fb, full, [], cfg, { configFile: this.configFile, reason: 'notice' })
+        : null;
+    send && this.serial(fb, send).then((r) => { if (r && r.ok === false) this.note(`could not tell ${fb}: ${r.why ?? 'not delivered'}`); });
+  }
+
   /** Try again what waits. A session agent's waiting pings go out together once it is back; a tool's or a
    *  command's are retried one by one with a growing gap. */
   async retryPending() {
