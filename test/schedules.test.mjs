@@ -715,3 +715,16 @@ test('lostLine and asksWhy for the endings after a cancel', () => {
   assert.match(schedules.asksWhy(rec, 'failed', 'W', cfg), /\(the board refused the new schedule\)/);
   assert.match(schedules.asksWhy(rec, 'unconfigured', 'W', cfg), /\(`bob` is no longer an agent in the relay's config\)/);
 });
+
+test('remade attachments keep their names, in order, and two files whose names would collide stay apart', async () => {
+  const s = setup();
+  s.board.add({ attachments: [{ id: 'a1', name: '1-a.txt', size: 5 }, { id: 'a2', name: 'a.txt', size: 5 }, { id: 'a3', name: 'a.txt', size: 5 }] });
+  await restarted(s);
+  await drive(s, 2);
+  const [c] = creates(s);
+  const given = c.args.flatMap((a, i) => (a === '--attach' ? [c.args[i + 1]] : []));
+  assert.deepEqual(given.map((f) => path.basename(f)), ['1-a.txt', 'a.txt', 'a.txt']);
+  assert.equal(new Set(given).size, 3, 'three different paths');
+  assert.deepEqual(pending(s)[0].attachments.map((x) => x.name), ['1-a.txt', 'a.txt', 'a.txt']);
+  assert.deepEqual(s.board.downloads.map((d) => d[0]), ['a1', 'a2', 'a3']);
+});

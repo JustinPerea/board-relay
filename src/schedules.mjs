@@ -342,7 +342,10 @@ async function attachmentsOf(relay, rec) {
   const paths = [];
   for (const [i, a] of atts.entries()) {
     const safe = path.basename(String(a.name ?? '')).replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+$/, '') || `file-${i + 1}`;
-    const file = path.join(dir, `${i}-${safe}`.replace(/^0-/, ''));
+    // one folder per file: `vb schedule --attach` names an upload by its basename, so the name stays as it was
+    // and two files can't share a path
+    fs.mkdirSync(path.join(dir, String(i)));
+    const file = path.join(dir, String(i), safe);
     const r = await relay.board.run(['download', a.id, file]);
     if (r.code !== 0) { fs.rmSync(dir, { recursive: true, force: true }); return false; }
     paths.push(file);

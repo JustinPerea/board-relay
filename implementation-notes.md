@@ -214,6 +214,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 - **Endings after the cancel are told (WR-01).** An agent gone from the config, an unusable channel and five refused creates now go through the same report as the other lost schedules, with a line each in `lostLine()` and `asksWhy()`. The three counters are `plan.createTries` and `plan.reportTries` (the thread read no longer has one).
 - **A deleted thread is told by the board, not guessed (WR-01).** A read of a deleted message fails with exit 1 and `reason: message_not_found` on stderr, so the review's "count only a successful read that lacks the root" would never have found a deleted thread. `readThread()` now returns `gone: true` for that answer, and the schedules module treats only that, or a successful read without the root, as gone. Any other failed read is tried again without limit, every 3 s.
 
+- **Attachment names are kept (WR-02).** `vb schedule --attach` names an upload by its path's basename, so each download goes in its own numbered folder inside the private temp folder and keeps its name. The first version prefixed `1-`, `2-` to the name and could make two files share a path.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
