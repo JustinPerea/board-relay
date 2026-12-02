@@ -111,6 +111,10 @@ test('a not-yet-due agent schedule survives a real board restart, under its own 
   assert.equal(made.code, 0, made.stderr);
   const old = JSON.parse(made.stdout).schedule;
   const before = (await whoami()).expiresAt;
+  await until('the relay to have this board as its baseline', () => relay.state.schedules?.instance === before);
+  // The new board's start is known only to the second (expiresAt), and a schedule made in the same second as the
+  // restart is treated as made after it, so it is not remade (the safe direction). Keep the restart a second clear.
+  await sleep(1100);
 
   await stopServe();
   await startServe();

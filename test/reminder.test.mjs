@@ -94,7 +94,8 @@ test('reminder off by default makes no board call', async () => {
   s.relay.tick();
   await s.relay.remind?.running;
   assert.deepEqual(s.cfg.reminders.answeredCards, { enabled: false, at: '09:00', timeZone: null });
-  assert.equal(s.board.calls.length, 0);
+  // relay.tick() also runs the schedules check (its whoami probe), so count only the reminder's own calls.
+  assert.equal(s.board.calls.filter((c) => c[0] === 'tasks').length, 0);
   assert.equal(s.claude.calls.length, 0);
   assert.equal(s.relay.state.reminders, undefined);
 });
@@ -111,7 +112,7 @@ test('at 09:00 Berlin a session agent gets one ping naming its answered card', a
   assert.match(text, /^ {2}card #5$/m);
   assert.match(text, /agent-board --as lead read 5/);
   assert.match(text, /tasks claim 5 && agent-board --as lead tasks complete 5/);
-  assert.deepEqual(s.board.calls[0], ['tasks', 'decisions', '--label', 'kind=decision', '--label', 'replied=yes', '--json']);
+  assert.deepEqual(s.board.calls.find((c) => c[0] === 'tasks'), ['tasks', 'decisions', '--label', 'kind=decision', '--label', 'replied=yes', '--json']);
   assert.ok(s.notes.includes('reminded agent=lead cards=5'), s.notes.join('\n'));
   assert.deepEqual(s.board.replies, []);
 });
