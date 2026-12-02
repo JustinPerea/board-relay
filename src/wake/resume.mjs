@@ -75,6 +75,9 @@ export async function startWake(agent, sid, items, prompt, cfg, { read, configFi
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
   const log = join(dir, `${stamp}-${agent}.log`);
   const threads = [...new Set(items.map((i) => String(i.thread)))];
+  // A thread the wake was about only for the daily reminder: the agent is asked to close the card, which posts no
+  // reply, so a wake that ends without one there is not news for the card's thread (owner's decision, IN-02).
+  const quiet = threads.filter((t) => items.every((i) => String(i.thread) !== t || i.kind === 'reminder'));
   const before = {};
   for (const t of threads) before[t] = lastId((await read(t)).messages);
   const fd = openSync(log, 'w', 0o600);
@@ -96,7 +99,7 @@ export async function startWake(agent, sid, items, prompt, cfg, { read, configFi
   }
   running.set(child.pid, child);
   child.on('exit', (code) => { child.exitCode_ = code; });
-  return { agent, sid, timeout: wake.timeoutSeconds ?? cfg.timing.wakeTimeoutSeconds, pid: child.pid, lstart: procStart(child.pid), started: Date.now(), log, threads, before,
+  return { agent, sid, timeout: wake.timeoutSeconds ?? cfg.timing.wakeTimeoutSeconds, pid: child.pid, lstart: procStart(child.pid), started: Date.now(), log, threads, quiet, before,
     posts: items.map((i) => i.post).filter(Boolean) };
 }
 
@@ -150,7 +153,9 @@ export async function checkWakes(state, cfg, { read, reply, running, now = Date.
     note(`wake ended agent=${rec.agent} pid=${rec.pid} (${why}); replied=${answered}`);
     if (!answered) {
       const where = relative(cfg.base, rec.log) || rec.log;
-      for (const t of rec.threads)
+      const quiet = new Set(rec.quiet ?? []);
+      if (quiet.size) note(`wake ended agent=${rec.agent} without replying in reminder thread(s) ${[...quiet].map((t) => `#${t}`).join(' ')}: nothing posted there`);
+      for (const t of rec.threads.filter((x) => !quiet.has(x)))
         await reply(t, `Relay: I resumed \`${rec.agent}\` about this thread and it ended without replying here (${why}). Its output is in ${where}.`);
     }
   }

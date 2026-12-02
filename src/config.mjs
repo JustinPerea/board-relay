@@ -25,6 +25,19 @@ export const AGENT_POSTS = {
   perHour: 30,           // wakes caused by agents' posts across the whole board in any hour
 };
 
+// The daily reminder to close decision cards the person has answered. A null time zone is the machine's.
+export const REMINDERS = { answeredCards: { enabled: false, at: '09:00', timeZone: null } };
+
+/** The IANA name Intl knows `tz` by, or null when it is not a time zone. */
+export function canonicalZone(tz) {
+  if (typeof tz !== 'string' || !tz) return null;
+  try {
+    return new Intl.DateTimeFormat('en-US', { timeZone: tz }).resolvedOptions().timeZone;
+  } catch {
+    return null;
+  }
+}
+
 export class ConfigError extends Error {}
 
 export function expandHome(p) {
@@ -161,6 +174,23 @@ export function normalize(raw, base = process.cwd()) {
     agentPosts[k] = v;
   }
 
+  const reminders = { answeredCards: { ...REMINDERS.answeredCards } };
+  const rem = raw.reminders ?? {};
+  if (!rem || typeof rem !== 'object' || Array.isArray(rem)) fail('reminders must be an object');
+  for (const k of Object.keys(rem))
+    if (!(k in REMINDERS)) fail(`reminders.${k} is not a setting (known: ${Object.keys(REMINDERS).join(', ')})`);
+  const cards = rem.answeredCards ?? {};
+  if (!cards || typeof cards !== 'object' || Array.isArray(cards)) fail('reminders.answeredCards must be an object');
+  for (const [k, v] of Object.entries(cards)) {
+    if (!(k in REMINDERS.answeredCards))
+      fail(`reminders.answeredCards.${k} is not a setting (known: ${Object.keys(REMINDERS.answeredCards).join(', ')})`);
+    if (k === 'enabled' && typeof v !== 'boolean') fail('reminders.answeredCards.enabled must be true or false');
+    if (k === 'at' && !(typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)))
+      fail('reminders.answeredCards.at must be a time of day as HH:MM (24-hour)');
+    if (k === 'timeZone' && v !== null && !canonicalZone(v)) fail('reminders.answeredCards.timeZone must be a time zone name such as Europe/Berlin, or null for the machine\'s');
+    reminders.answeredCards[k] = k === 'timeZone' ? (v === null ? null : canonicalZone(v)) : v;
+  }
+
   const owner = typeof raw.owner === 'string' && raw.owner.trim() ? raw.owner.trim() : 'the owner';
   const people = new Set(['me', 'user', 'human', 'owner', 'person', ...(raw.ownerNames ?? []).map((n) => String(n).toLowerCase())]);
   if (raw.owner) people.add(raw.owner.trim().toLowerCase());
@@ -177,6 +207,7 @@ export function normalize(raw, base = process.cwd()) {
     pins,
     timing,
     agentPosts,
+    reminders,
     stateDir: resolve(base, expandHome(raw.stateDir ?? '.board-relay')),
     agentCommand: typeof raw.agentCommand === 'string' && raw.agentCommand ? raw.agentCommand : 'agent-board',
     allowLocalWebhook: Boolean(raw.allowLocalWebhook),

@@ -27,8 +27,6 @@ board-relay is a generic rewrite of a relay that ran for a week on one machine's
 | `/review` (multi-model PR review started from a post) | It runs on one account's Claude login and checks its organization |
 | A command that lets a session or an app post as the person | Its trust model is one machine's process trees and one local app's confirm endpoint. Writing as the person is something a public tool should not offer |
 | App icons as avatars | They were third-party app icons cropped from installed apps. Tools are drawn with a dashed outline and their first letter |
-| Daily reminder to close answered cards | Small and generic, but it needs a time-of-day policy per user. A candidate for later |
-| Re-making schedules after a board restart | `vb serve` drops schedule timers on restart. The original remade them as their creator; about 200 lines with its own state. Listed under Limits in the README, and worth raising upstream instead |
 | launchd plists, tailnet setup, fixed paths, nvm paths | Machine-specific. The README shows a generic launchd entry |
 | The "ask only when it's a real call" note printed by `ask` | One person's working rule, not the tool's |
 
@@ -80,6 +78,17 @@ Added before the repo goes public, on the owner's request: recipes for Cursor CL
 `npm test` runs 156 tests: routing, agents waking agents and its limits, the waiting queue, the guard and cards, the relay with fake adapters, each wake adapter against real processes and a local HTTP server, the theme against a copy of the bundle, and an end-to-end run against a throwaway `vb serve` on a free port. All 156 pass on Node 22.23.4 and macOS. Seven of them are the link checks.
 
 Not covered by tests: the `claude -p` messenger itself (it needs a logged-in Claude Code), and following a resumed tool across a relay restart.
+
+### No test reaches a model (2026-12-02)
+
+`npm test` loads `test/setup/no-live-models.mjs` with `node --import` before any test file. No test called a model before this. But the end-to-end test's relay runs in its own process with the real adapters, and its `claude-session` agent read this machine's real `~/.claude/sessions`. So a live session with a matching name would have started a real `claude -p`. The setup closes that, and it reaches child processes as well as the test process:
+
+- `NODE_OPTIONS` carries the setup to every node process started under the test run, including the relay, agent-board and `vb serve`.
+- A folder of stubs for `claude`, `codex`, `cursor-agent`, `devin`, `hermes` and other agent CLIs goes first on `PATH`. A shell script or a program started by name gets a stub that exits 97, even in a wake that trims its environment.
+- `CLAUDE_CONFIG_DIR` points at an empty folder, so the session wake sees no live session.
+- In each process, `fetch`, `http(s).request` and `child_process` throw for a model host or an agent CLI.
+
+The check is a denylist, not an allowlist: the webhook tests need their local server and `example.com`. `test/no-live-models.test.mjs` checks each part and that `package.json` still loads the setup. This was set up for orchestrate-gsd, which sends this repo's plans to outside workers and runs `npm test` after each merge (`.planning/orchestrate-gsd.json`).
 
 ## Pre-publish scan
 
@@ -171,3 +180,61 @@ Approved by the owner: live runs for the README rows marked untested, each again
 - **Hermes: not run.** `hermes auth status nous` reports it signed out of Nous Portal, so it can't start a turn. Signing in again is the owner's step. The planned run pins `-m` to a model that is free today, because the models in Hermes's own fallback chain no longer are. `hermes status` names the provider but doesn't show the sign-in, so AGENTS.md now points to `hermes auth status <provider>`.
 - **Codex: waiting** for its weekly allowance to reset. Past the allowance it draws prepaid credits, which need the owner's yes.
 - **Devin cloud and Grok Bot: waiting on the owner.** The Devin cloud recipe runs commands on this machine through Local Hands, outside the launcher that keeps keys and agent configs away from outside agents. The Grok Bot recipe needs a routine's webhook URL and key, which the owner has to set up and paste himself.
+
+## Schedules after a restart and the answered-card reminder (2026-12)
+
+Both were in the left-out table above until this change. They live in `src/schedules.mjs` and `src/reminder.mjs`, and `test/phase1-coexist.test.mjs` runs the two on one relay.
+
+### Schedules
+
+- **What a restart does.** Measured on `@vercel/board` 0.56.1 and 0.57.0: the board still lists each pending schedule and never sends it. A control run without a restart sent the same schedule.
+- **The restart signal** is a changed `expiresAt` from `vb whoami --json` on a `vb serve` board. The first look only records it.
+- **Only configured profiles are remade.** The person's schedules, and those under a profile the config does not name, are reported.
+- **Late sends and repeats.** A one-off whose time passed is sent as soon as it is remade, with a "sent late" line. A send within 5 s of now counts as missed for a repeat. Skipped sends count against `--times`, and `--until` is kept.
+- **The 5 s window is strict:** the number skipped is `floor((now + 5 s - due) / every) + 1`, which differs from the planned `ceil` formula only at an exact boundary.
+- **Attachments** are downloaded before the cancel, kept in a private temp folder until the create, and attached again. If a download fails, the schedule is left alone and reported.
+- **Thread lines** go in the schedule's thread. A remade channel schedule is only logged, a reported one gets a line in its channel, and nothing is posted in the asks channel (the fallback agent is told).
+- **A cancel clears `next`** on the board, so the plan saves it before the cancel. Text, labels and the repeat rule survive and are read again from the canceled record. Schedule text is never put in state, notes, thread lines or argv; it goes to `vb` on stdin.
+- **Limits on retries.** A failed `whoami` or an unfinished plan waits 3 s. A refused create is tried 5 times, and a report 3 times. An unreadable thread is tried until the board answers.
+- **Two identical schedules** can't claim one replacement: the search for an existing copy leaves out ids another plan already made.
+- **Found at the merge:** the new board's start is known only to the second, so a schedule made in the same second as a restart is not remade. The restart test now waits for the relay's baseline and keeps the restart a second clear.
+- **The upstream issue is drafted, not filed.** Filing it is the owner's call.
+- **Restart test timings** were shortened (a late schedule at 3 s, 4.5 s of downtime) after a full run with longer ones hit the 120 s test timeout.
+
+### Fixes after the code review
+
+Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one finding per commit.
+
+- **One stop only (CR-01).** The board refuses a create with more than one of `--until`, `--for` and `--times`, stores `--for` as `until`, and so never holds a schedule with both `times` and `until`. A remake still handles a record that does: it passes the one stop that ends first, `--until` when the last of the remaining runs would fall after it, else `--times`. Only a unit test covers it, since the board can't make such a record.
+- **The board's channel rule, checked before the cancel (CR-02).** `CHANNEL_RE` is now the board's own `ChannelPath` (lowercase segments joined by `/`, so `www/production` passes). A channel schedule with a name the relay can't use is reported and left pending; it is never canceled first.
+- **Whose cancel it was (CR-03).** Measured: `vb schedule cancel <id> --json` answers `outcome: "canceled"` for a pending schedule and `"unchanged"` for a canceled or a done one (exit 0 both times), and a canceled record's `canceled.by` holds `{actor, principal, profile}` of whoever canceled it (`canceled.reason` is `canceled`, `thread_deleted`, `dropped` or `revoked`). The relay goes on to the create only when its own cancel answered `canceled` or the record names the relay as the canceler. Any other canceled record, live or on a replay, ends the plan as `owner-canceled` with a log line and nothing posted.
+- **Endings after the cancel are told (WR-01).** An agent gone from the config, an unusable channel and five refused creates now go through the same report as the other lost schedules, with a line each in `lostLine()` and `asksWhy()`. The three counters are `plan.createTries` and `plan.reportTries` (the thread read no longer has one).
+- **A deleted thread is told by the board, not guessed (WR-01).** A read of a deleted message fails with exit 1 and `reason: message_not_found` on stderr, so the review's "count only a successful read that lacks the root" would never have found a deleted thread. `readThread()` now returns `gone: true` for that answer, and the schedules module treats only that, or a successful read without the root, as gone. Any other failed read is tried again without limit, every 3 s.
+- **A read that keeps failing is not silent.** `messageNotFound()` in `src/vb.mjs` also matches the reason code when vb prints it as plain text, and the first failed read of a schedule's thread writes one log line (`plan.readFailed`), so a thread that can never be read shows up in the log instead of being retried unseen.
+- **Attachment names are kept (WR-02).** `vb schedule --attach` names an upload by its path's basename, so each download goes in its own numbered folder inside the private temp folder and keeps its name. The first version prefixed `1-`, `2-` to the name and could make two files share a path.
+- **Downloaded copies are always removed (WR-03).** `advance()` drops a plan's files whenever the plan reaches `done`, and the first schedule check of a process removes `br-sched-*` folders in the temp directory that are over a day old (a crash after a download).
+- **The maker's principal (WR-04).** Measured: a schedule record carries `by: {actor, principal, profile}` and no stored `can`. On a `vb serve` board every profile shares the signed-in user's principal, so the check never fires there; it matters on a board where profiles come from different principals. A schedule whose `by.principal` differs from the relay's (from `vb whoami --json`) is reported as `principal` and left alone. When either side shows no principal, nothing proves the schedule is the relay's own, so it is reported as `principal` too (fail closed; a second review pass caught the first version remaking it). The real-board restart test shows `vb serve` gives both, so local remakes are unaffected.
+- **The asks-channel report has its own sender (WR-05).** `Relay.tellFallbackNotice()` sends `asksNotice()` to the fallback (claude-session or command wake, only when enabled) through `serial()`, with the same automated-notice frame as `tellFallback()` but no "ping was not delivered" and a `Read:` line only for a thread id. It calls the adapters directly as `tellFallback()` does; `attempt()` was not used because it builds a ping from items.
+- **The reminder's close command (IN-03).** With one card the ping gives its concrete commands; with several it gives one template with `<card>` and says to do it for each card, so the first card no longer reads as the only one to close.
+- **`timeZone: null` loads (IN-01).** It means the machine's zone, as leaving the key out does.
+- **Both readers agree on the schedule id (IN-05).** `onSent()` reads `message.schedule` or `payload.schedule`, as `routeSchedule()` does.
+
+### Reminder
+
+- **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
+- **One hour, strictly:** a card counts only when it was answered more than an hour before the check.
+- **The gate is the tool mark alone**, as `routeSchedule()` gates scheduled posts. An agent not marked tool gets its own reminder, whatever its wake type. A tool's cards go in the fallback agent's reminder, or are skipped with a log line.
+- **Retry.** A delivery that fails or throws is retried that day. One that runs past the delivery time limit is not, because it may still arrive. A retry lists the cards again, drops closed ones and checks again that the agent may be woken. The next day's reminder replaces one still waiting. A waiting entry is removed and saved before it is sent, so a crash can't send it twice, and while one waits it costs one `vb tasks` call every `retrySeconds`.
+- **Reminders to different agents are sent concurrently.**
+- **`repliedAt` pruning** now happens in the reminder check, only after a complete listing and only for keys recorded before it. With the reminder off, nothing is pruned. A listing stops at 20 pages and then counts as incomplete.
+- **Board data is checked.** A `from=` label counts only when it is a configured agent's own key, so `constructor` names nobody. A forged label can at most send a configured non-tool agent a ping of card numbers that says it approves nothing.
+- **Open:** a `resume` wake that ends its reminder turn without posting gets the usual "ended without replying here" line in the card threads. Whether a reminder should be exempt is the owner's decision.
+
+### Tests
+
+`npm test` runs 241 tests with both features merged, and all pass on Node 22.23.4 and macOS. There were 170 before them; the 156 under Tests above is from an earlier change. The test that finds a session from a file a parent process holds open failed once in a full run under load, while the restart test was running; it passed alone and in the next full run.
+
+## After UAT (2026-12-02)
+
+- **A reminder turn draws no "ended without replying" line (IN-02, Justin's decision in UAT).** A reminder asks the agent to close cards, and closing posts no reply, so the line would land in every card thread even when the agent did the right thing. `startWake()` in `src/wake/resume.mjs` records `quiet`, the threads that only reminder items were about, and `checkWakes()` logs those instead of posting. A thread that also carries a post for the agent is told as before. The webhook adapter never posted the line.
+- **The restart bug is fixed upstream, not yet released.** vercel/board#830 reported it and PR #842 (merged 2026-11-30) re-arms pending schedules on a local board's first request after start. 0.57.0 (2026-11-28) is the newest release, so it doesn't have the fix. The drafted issue was not filed, since it would be a duplicate. When `@vercel/board` moves to a release with #842, the remake becomes redundant: the relay's restart probe is itself a first request, so the board re-arms first and the relay would then cancel and remake each schedule for nothing. It stays safe, because a one-off sent at start-up is no longer pending, and a cancel that answers `unchanged` ends the plan without a create (CR-03). Turn the remake off for those versions in the same change as the bump.

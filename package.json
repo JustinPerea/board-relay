@@ -23,7 +23,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test --test-timeout=120000 test/*.test.mjs"
+    "test": "node --import ./test/setup/no-live-models.mjs --test --test-timeout=120000 test/*.test.mjs"
   },
   "dependencies": {
     "@vercel/board": "0.56.1"

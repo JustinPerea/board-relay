@@ -59,16 +59,27 @@ export function runVb(args, { url, as, input, timeoutMs = 60000, env } = {}) {
   });
 }
 
+/** Whether a failed `vb read` is the board saying the message does not exist. vb prints an error document with
+ *  `reason: "message_not_found"` on stderr (stdout when run without --json); a vb that prints it as plain text is
+ *  matched by the reason code too. Any other failure is not proof that the thread is gone. */
+export function messageNotFound(r) {
+  for (const text of [r.stderr, r.stdout]) {
+    try { if (JSON.parse(text)?.reason === 'message_not_found') return true; } catch { /* not JSON */ }
+  }
+  return /\bmessage_not_found\b/.test(`${r.stderr ?? ''}\n${r.stdout ?? ''}`);
+}
+
 /** A board handle for the relay: every call goes to cfg.board as cfg.relay. */
 export function relayBoard(cfg) {
   const run = (args, opts = {}) => runVb(args, { url: cfg.board, as: opts.as ?? cfg.relay, ...opts });
 
-  /** {messages: {id: message}, ok}. ok is false when the board could not be read, so an empty thread and a
-   *  failed read are told apart. */
+  /** {messages: {id: message}, ok, gone?}. ok is false when the board could not be read, so an empty thread and a
+   *  failed read are told apart. `gone` is set when the board itself answered that the message does not exist
+   *  (`message_not_found`), which is the only failed read that says the thread is deleted. */
   async function readThread(rootId) {
     const r = await run(['read', String(rootId), '--json']);
     const messages = {};
-    if (r.code !== 0) return { messages, ok: false };
+    if (r.code !== 0) return messageNotFound(r) ? { messages, ok: false, gone: true } : { messages, ok: false };
     const walk = (o) => {
       if (Array.isArray(o)) o.forEach(walk);
       else if (o && typeof o === 'object') {

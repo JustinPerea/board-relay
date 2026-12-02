@@ -13,12 +13,14 @@ import { route, routeAgentPost, routeHandoff, routeSchedule, CLOSING, causedByTo
 import * as limits from './limits.mjs';
 import { pingText, wakePrompt, when } from './ping.mjs';
 import * as queue from './queue.mjs';
+import * as reminder from './reminder.mjs';
 import { relayBoard, vbEnv, vbScript } from './vb.mjs';
 import * as claude from './wake/claude-session.mjs';
 import * as command from './wake/command.mjs';
 import * as resume from './wake/resume.mjs';
 import { procStart } from './wake/resume.mjs';
 import * as webhook from './wake/webhook.mjs';
+import * as schedules from './schedules.mjs';
 
 export const RECEIPT = 'bell';
 const SERIAL_LIMIT = 15 * 60 * 1000; // the reaction on the person's post once its agent was pinged
@@ -113,6 +115,7 @@ export class Relay {
     if (gone || (!byPerson && cfg.handoffs.includes(msg.channel)))
       pairs.push(...routeHandoff(ev, gone ? await this.board.waitingOn(msg.id, profileOf) : [], cfg));
     pairs.push(...routeSchedule(ev, cfg));
+    await schedules.onSent(this, ev);
     if (CLOSING.includes(ev.type) && msg.id) {
       const closed = msg.re ?? msg.id;
       for (const [a, t] of queue.dropClosed(this.state, closed)) this.note(`dropped agent=${a} thread=${t}: its task closed`);
@@ -343,6 +346,21 @@ export class Relay {
     go?.catch((error) => this.note(`could not tell ${fb}: ${error}`));
   }
 
+  /** Tell the fallback agent something the relay did itself, such as a schedule it could not remake. Unlike
+   *  tellFallback() it says nothing about a ping, and its `Read:` line appears only for a thread id. The send goes
+   *  through serial(), so it never overlaps another delivery to that agent, and it never waits. */
+  tellFallbackNotice(fb, text, thread = null) {
+    const cfg = this.cfg;
+    const wake = cfg.agents[fb]?.wake;
+    if (!wake?.enabled) return;
+    const full = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${text}`
+      + (thread ? `\nRead: ${cfg.agentCommand} --as ${fb} read ${thread}` : '');
+    const send = wake.type === 'claude-session' ? () => this.adapters.claude.deliver(fb, full, cfg)
+      : wake.type === 'command' ? () => this.adapters.command.deliver(fb, full, [], cfg, { configFile: this.configFile, reason: 'notice' })
+        : null;
+    send && this.serial(fb, send).then((r) => { if (r && r.ok === false) this.note(`could not tell ${fb}: ${r.why ?? 'not delivered'}`); });
+  }
+
   /** Try again what waits. A session agent's waiting pings go out together once it is back; a tool's or a
    *  command's are retried one by one with a growing gap. */
   async retryPending() {
@@ -445,6 +463,7 @@ export class Relay {
         });
         if (signal?.aborted) break;
         this.note('the event stream ended; reconnecting in 3 s');
+        schedules.streamEnded(this);
         await new Promise((r) => setTimeout(r, 3000));
       }
     } finally {
@@ -464,6 +483,7 @@ export class Relay {
       reload?.();
       this.flushHeld();
       this.save();
+      schedules.tick(this);
       const now = this.clock();
       if (this.state.pending.length && !this.busy.retry && now - this.lastRetry >= 30000) {
         this.lastRetry = now;
@@ -476,6 +496,7 @@ export class Relay {
         this.checkWakes().catch((error) => this.note(`wake check failed: ${error}`))
           .finally(() => { this.busy.wakes = false; this.save(); });
       }
+      reminder.tick(this);
     } catch (error) {
       this.note(`tick failed: ${error?.stack ?? error}`);
     } finally {
