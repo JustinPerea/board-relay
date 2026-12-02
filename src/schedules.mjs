@@ -70,7 +70,13 @@ export function remakeTiming(rec, now) {
     if (remaining <= 0) return { none: 'ended' };
   }
   if (rec.until != null && newNext > Date.parse(rec.until)) return { none: 'ended' };
-  const stop = rec.times != null ? ['--times', String(remaining)] : rec.until != null ? ['--until', rec.until] : [];
+  // The board takes ONE stop at create ("pick one stop: until, for, or times"), and a record it made holds only
+  // one (`--for` is stored as `until`). A record holding both would still end at whichever comes first, so the
+  // one stop passed is the earlier end: `until` when the last of the remaining runs would fall after it.
+  const lastRun = remaining == null ? null : newNext + (remaining - 1) * every;
+  const stop = rec.times != null
+    ? (rec.until != null && lastRun > Date.parse(rec.until) ? ['--until', rec.until] : ['--times', String(remaining)])
+    : rec.until != null ? ['--until', rec.until] : [];
   return { args: ['--every', `${Math.max(1, Math.round(every / 1000))}s`, '--at', new Date(newNext).toISOString(), ...stop],
     newNext, skipped, late: false, remaining };
 }

@@ -307,6 +307,25 @@ test('remakeTiming for one-offs and repeats', () => {
   assert.equal(rep({ next: iso(now + 5000) }).skipped, 1);
 });
 
+test('remakeTiming with both times and until passes one stop, the one that ends the schedule first', () => {
+  const now = T0;
+  const base = { every: HOUR, times: 10, sent: 2, next: iso(now - 0.5 * HOUR) }; // 1 skipped, 7 left, next at now + 0.5 h
+  const stops = (r) => r.args.filter((a) => a === '--times' || a === '--until' || a === '--for');
+  // the 7 runs would end at now + 6.5 h; until comes first
+  const early = schedules.remakeTiming({ ...base, until: iso(now + 2.5 * HOUR) }, now);
+  assert.deepEqual(stops(early), ['--until']);
+  assert.equal(early.args.at(-1), iso(now + 2.5 * HOUR));
+  // until is after the last run: the count ends it
+  const late = schedules.remakeTiming({ ...base, until: iso(now + 20 * HOUR) }, now);
+  assert.deepEqual(stops(late), ['--times']);
+  assert.equal(late.args.at(-1), '7');
+  // until exactly at the last run: the count (the same instant) is kept
+  assert.deepEqual(stops(schedules.remakeTiming({ ...base, until: iso(now + 6.5 * HOUR) }, now)), ['--times']);
+  // the 01-01 case from the review: 2 of 10 sent, until 12:30
+  const r = schedules.remakeTiming({ next: '2026-12-02T09:30:00Z', every: HOUR, times: 10, sent: 2, until: '2026-12-02T12:30:00Z' }, Date.parse('2026-12-02T10:00:00Z'));
+  assert.deepEqual(r.args, ['--every', '3600s', '--at', '2026-12-02T10:30:00.000Z', '--until', '2026-12-02T12:30:00Z']);
+});
+
 test('a repeat is remade at its next time, counts skipped sends against --times, and the thread says so', async () => {
   const s = setup();
   await drive(s);

@@ -201,6 +201,12 @@ Both were in the left-out table above until this change. They live in `src/sched
 - **The upstream issue is drafted, not filed.** Filing it is the owner's call.
 - **Restart test timings** were shortened (a late schedule at 3 s, 4.5 s of downtime) after a full run with longer ones hit the 120 s test timeout.
 
+### Fixes after the code review
+
+Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one finding per commit.
+
+- **One stop only (CR-01).** The board refuses a create with more than one of `--until`, `--for` and `--times`, stores `--for` as `until`, and so never holds a schedule with both `times` and `until`. A remake still handles a record that does: it passes the one stop that ends first, `--until` when the last of the remaining runs would fall after it, else `--times`. Only a unit test covers it, since the board can't make such a record.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
