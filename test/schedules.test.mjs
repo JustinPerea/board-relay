@@ -814,3 +814,17 @@ test('the asks-channel notice reaches a command fallback too, through the same s
   assert.match(s.fb.calls[0].text, /^\[Board relay, automated\. Not Ada's word\.\]\nThe relay could not remake schedule s1 \(.*\) by `stranger` in `decisions` after the board restarted \(`stranger` is not an agent in the relay's config\);/);
   noSecret(s);
 });
+
+test('onSent reads the schedule id from the payload as routeSchedule does', async () => {
+  const s = setup();
+  const old = s.board.add({ re: '7', next: iso(T0 - 60_000) });
+  await restarted(s);
+  await drive(s, 2);
+  const fresh = pending(s)[0];
+  const ev = lateEv(fresh.id);
+  delete ev.message.schedule;
+  ev.payload = { schedule: { id: fresh.id, n: 1 } };
+  await schedules.onSent(s.relay, ev);
+  assert.equal(s.relay.state.schedules.plans[old.id].lateNoted, true);
+  assert.equal(s.board.replies.filter((r) => r.text.includes('sent late')).length, 1);
+});

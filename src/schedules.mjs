@@ -160,7 +160,7 @@ export async function onSent(relay, ev) {
   try {
     if (ev?.type !== 'message.posted') return;
     const msg = ev.message ?? {};
-    const sid = msg.schedule?.id;
+    const sid = (msg.schedule ?? ev.payload?.schedule)?.id; // the two places routeSchedule() reads
     if (!SID_RE.test(String(sid))) return;
     const plan = Object.values(state(relay).plans).find((p) => p.newId === sid && p.lateOf && !p.lateNoted);
     if (!plan) return;

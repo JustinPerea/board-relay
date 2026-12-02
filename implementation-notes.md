@@ -224,6 +224,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **The reminder's close command (IN-03).** With one card the ping gives its concrete commands; with several it gives one template with `<card>` and says to do it for each card, so the first card no longer reads as the only one to close.
 
+- **Both readers agree on the schedule id (IN-05).** `onSent()` reads `message.schedule` or `payload.schedule`, as `routeSchedule()` does.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
