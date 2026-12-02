@@ -27,8 +27,6 @@ board-relay is a generic rewrite of a relay that ran for a week on one machine's
 | `/review` (multi-model PR review started from a post) | It runs on one account's Claude login and checks its organization |
 | A command that lets a session or an app post as the person | Its trust model is one machine's process trees and one local app's confirm endpoint. Writing as the person is something a public tool should not offer |
 | App icons as avatars | They were third-party app icons cropped from installed apps. Tools are drawn with a dashed outline and their first letter |
-| Daily reminder to close answered cards | Small and generic, but it needs a time-of-day policy per user. A candidate for later |
-| Re-making schedules after a board restart | `vb serve` drops schedule timers on restart. The original remade them as their creator; about 200 lines with its own state. Listed under Limits in the README, and worth raising upstream instead |
 | launchd plists, tailnet setup, fixed paths, nvm paths | Machine-specific. The README shows a generic launchd entry |
 | The "ask only when it's a real call" note printed by `ask` | One person's working rule, not the tool's |
 
@@ -182,3 +180,36 @@ Approved by the owner: live runs for the README rows marked untested, each again
 - **Hermes: not run.** `hermes auth status nous` reports it signed out of Nous Portal, so it can't start a turn. Signing in again is the owner's step. The planned run pins `-m` to a model that is free today, because the models in Hermes's own fallback chain no longer are. `hermes status` names the provider but doesn't show the sign-in, so AGENTS.md now points to `hermes auth status <provider>`.
 - **Codex: waiting** for its weekly allowance to reset. Past the allowance it draws prepaid credits, which need the owner's yes.
 - **Devin cloud and Grok Bot: waiting on the owner.** The Devin cloud recipe runs commands on this machine through Local Hands, outside the launcher that keeps keys and agent configs away from outside agents. The Grok Bot recipe needs a routine's webhook URL and key, which the owner has to set up and paste himself.
+
+## Schedules after a restart and the answered-card reminder (2026-12)
+
+Both were in the left-out table above until this change. They live in `src/schedules.mjs` and `src/reminder.mjs`, and `test/phase1-coexist.test.mjs` runs the two on one relay.
+
+### Schedules
+
+- **What a restart does.** Measured on `@vercel/board` 0.56.1 and 0.57.0: the board still lists each pending schedule and never sends it. A control run without a restart sent the same schedule.
+- **The restart signal** is a changed `expiresAt` from `vb whoami --json` on a `vb serve` board. The first look only records it.
+- **Only configured profiles are remade.** The person's schedules, and those under a profile the config does not name, are reported.
+- **Late sends and repeats.** A one-off whose time passed is sent as soon as it is remade, with a "sent late" line. A send within 5 s of now counts as missed for a repeat. Skipped sends count against `--times`, and `--until` is kept.
+- **The 5 s window is strict:** the number skipped is `floor((now + 5 s - due) / every) + 1`, which differs from the planned `ceil` formula only at an exact boundary.
+- **Attachments** are downloaded before the cancel, kept in a private temp folder until the create, and attached again. If a download fails, the schedule is left alone and reported.
+- **Thread lines** go in the schedule's thread. A remade channel schedule is only logged, a reported one gets a line in its channel, and nothing is posted in the asks channel (the fallback agent is told).
+- **A cancel clears `next`** on the board, so the plan saves it before the cancel. Text, labels and the repeat rule survive and are read again from the canceled record. Schedule text is never put in state, notes, thread lines or argv; it goes to `vb` on stdin.
+- **Limits on retries.** A failed `whoami` or an unfinished plan waits 3 s. An unreadable thread is tried 3 times, and a refused create 5 times.
+- **Two identical schedules** can't claim one replacement: the search for an existing copy leaves out ids another plan already made.
+- **Found at the merge:** the new board's start is known only to the second, so a schedule made in the same second as a restart is not remade. The restart test now waits for the relay's baseline and keeps the restart a second clear.
+- **The upstream issue is drafted, not filed.** Filing it is the owner's call.
+
+### Reminder
+
+- **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
+- **One hour, strictly:** a card counts only when it was answered more than an hour before the check.
+- **The gate is the tool mark alone**, as `routeSchedule()` gates scheduled posts. An agent not marked tool gets its own reminder, whatever its wake type. A tool's cards go in the fallback agent's reminder, or are skipped with a log line.
+- **Retry.** A delivery that fails or throws is retried that day. One that runs past the delivery time limit is not, because it may still arrive. A retry lists the cards again, drops closed ones and checks again that the agent may be woken. The next day's reminder replaces one still waiting.
+- **`repliedAt` pruning** now happens in the reminder check, only after a complete listing and only for keys recorded before it. With the reminder off, nothing is pruned. A listing stops at 20 pages and then counts as incomplete.
+- **Board data is checked.** A `from=` label counts only when it is a configured agent's own key, so `constructor` names nobody. A forged label can at most send a configured non-tool agent a ping of card numbers that says it approves nothing.
+- **Open:** a `resume` wake that ends its reminder turn without posting gets the usual "ended without replying here" line in the card threads. Whether a reminder should be exempt is the owner's decision.
+
+### Tests
+
+`npm test` runs 241 tests with both features merged, and all pass on Node 22.23.4 and macOS. The 156 under Tests above was the count before them.
