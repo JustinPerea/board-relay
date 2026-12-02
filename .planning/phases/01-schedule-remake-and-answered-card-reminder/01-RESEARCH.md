@@ -297,12 +297,12 @@ if (now.state !== 'canceled') return now.state === 'pending' ? retryLater() : al
 | A5 | Non-configured profiles' lost schedules are reported, not remade | Q2 | A user may expect them remade; D-03 says agent profile, interpreted as configured agents |
 | A6 | Attachment remake via `vb download` + `--attach` is worth including (feasible) rather than reporting | Q2 | Extra temp-file code; fallback is the D-06 report. Planner's call |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Overdue-sweep backstop.** Should the relay also remake pending schedules overdue by more than about 90 s when it has no saved instance (state file lost)? It would cover a deleted `state.json`, but needs another false-positive argument (a heavily loaded board). Recommendation: not in v1; the first probe saves the instance and remakes nothing.
-2. **Where the channel-schedule note goes** (one `relay` post per channel per restart vs log only). Recommendation: one line per channel, never in the asks channel.
-3. **Skipped repeats and `times`** (A2): confirm with Justin before documenting.
-4. **0.57.0:** the e2e restart test should be run once against 0.57.0 before any bump; out of scope here.
+1. **Overdue-sweep backstop.** Should the relay also remake pending schedules overdue by more than about 90 s when it has no saved instance (state file lost)? It would cover a deleted `state.json`, but needs another false-positive argument (a heavily loaded board). Recommendation: not in v1; the first probe saves the instance and remakes nothing. **RESOLVED:** left out; CONTEXT D-19 ("the first probe only records it").
+2. **Where the channel-schedule note goes** (one `relay` post per channel per restart vs log only). Recommendation: one line per channel, never in the asks channel. **RESOLVED:** CONTEXT D-18; a schedule in the asks channel is never reported there (D-18's last sentence).
+3. **Skipped repeats and `times`** (A2): confirm with Justin before documenting. **RESOLVED:** CONTEXT D-15 (`N - sent - skipped` runs left), settled within D-07, which Justin chose.
+4. **0.57.0:** the e2e restart test should be run once against 0.57.0 before any bump; out of scope here. **RESOLVED:** deferred (CONTEXT Deferred Ideas).
 
 ## Environment Availability
 
