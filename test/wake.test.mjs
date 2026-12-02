@@ -324,6 +324,27 @@ test('resume.startWake records the wake; checkWakes says so when the agent never
   assert.match(replies[0][1], /ended without replying/);
 });
 
+test('resume.checkWakes posts nothing in a thread the wake was about only for the reminder, and logs it', async () => {
+  const dir = tmp();
+  const cfg = resumeCfg(dir, [process.execPath, '-e', 'setTimeout(()=>{}, 50)', '{session}']);
+  const running = new Map();
+  const items = [
+    { kind: 'reminder', thread: '5', post: null, what: 'answered, not closed' },
+    { kind: 'reminder', thread: '8', post: null, what: 'answered, not closed' },
+    { thread: '8', post: '9', what: 'reply' }, // thread 8 also carries a post for the agent: it is still told
+  ];
+  const read = readOf({ 5: msg('lead'), 8: msg('lead') });
+  const rec = await resume.startWake('codex', 'abcdef01', items, 'P', cfg, { read, running });
+  assert.deepEqual(rec.quiet, ['5']);
+  const state = { waking: [rec] };
+  await exited(running, rec.pid);
+  const replies = [];
+  const notes = [];
+  await resume.checkWakes(state, cfg, { read, reply: async (t, x) => { replies.push([t, x]); }, note: (n) => notes.push(n), running, now: Date.now() });
+  assert.deepEqual(replies.map((r) => r[0]), ['8']);
+  assert.ok(notes.some((n) => /without replying in reminder thread\(s\) #5: nothing posted there/.test(n)), notes.join('\n'));
+});
+
 test('resume.checkWakes says nothing when the agent replied after the wake started', async () => {
   const dir = tmp();
   const cfg = resumeCfg(dir, [process.execPath, '-e', 'setTimeout(()=>{}, 50)', '{session}']);

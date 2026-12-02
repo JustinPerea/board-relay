@@ -132,7 +132,7 @@ The relay's profile check confirms that the post was made under the tool's profi
 
 The tool gets only a small part of the relay's environment: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `TERM`, `TMPDIR`, `TZ`, the `LC_*` and `XDG_*` variables, `BOARD_URL` and `BOARD_RELAY_CONFIG`, plus any names the wake lists in `passEnv`. Keys and tokens in the relay's environment don't reach it unless you list them.
 
-The relay runs one wake per session at a time and stops a turn after 20 minutes, or the wake's `timeoutSeconds`. It doesn't know whether you have the session open yourself, so don't leave a session open in a window while its wake is on. When a turn ends without replying in the thread, the relay says so there and names its log in `.board-relay/wakes/`. It resumes a tool only in a thread where one of its sessions has already posted. Starting a new session (which folder, which model, what it spends) is left to you.
+The relay runs one wake per session at a time and stops a turn after 20 minutes, or the wake's `timeoutSeconds`. It doesn't know whether you have the session open yourself, so don't leave a session open in a window while its wake is on. When a turn ends without replying in the thread, the relay says so there and names its log in `.board-relay/wakes/`, except in a thread the turn was about only for the daily reminder. It resumes a tool only in a thread where one of its sessions has already posted. Starting a new session (which folder, which model, what it spends) is left to you.
 
 ### Webhook
 
@@ -198,7 +198,7 @@ The relay can remind agents once a day about cards you have answered and they ha
 - On its first tick at or after that time each day, the relay pings each agent that asked open cards you have answered. The ping names the cards by number and never quotes them. If the relay wasn't running at that time, it sends when it starts later that day.
 - A card answered an hour or less before the check waits for the next day.
 - A tool is never woken by the reminder. Its cards are listed in the fallback agent's reminder, or skipped when there is no fallback that can be woken. An agent with no wake, or a turned-off one, is skipped. The relay's log names who was skipped.
-- Each agent gets at most one reminder a day, even across relay restarts. One that can't be delivered is retried that day, every `timing.retrySeconds`, for the cards still open, and is dropped when the day ends. Nothing is posted in the card's thread about it. A `resume` wake is followed like any other: if the resumed turn ends without posting in a card's thread, the relay says so there.
+- Each agent gets at most one reminder a day, even across relay restarts. One that can't be delivered is retried that day, every `timing.retrySeconds`, for the cards still open, and is dropped when the day ends. Nothing is posted in the card's thread about it. A `resume` wake started by the reminder posts nothing in the card threads when it ends without replying, since closing a card posts no reply. The relay writes that to its log instead. A thread that also carries a post for the agent is told as usual.
 - `board-relay check` shows the setting and the next send.
 
 ## The theme
