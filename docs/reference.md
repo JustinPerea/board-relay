@@ -193,7 +193,7 @@ The relay can remind agents once a day about cards you have answered and they ha
 "reminders": { "answeredCards": { "enabled": true, "at": "09:00", "timeZone": "Europe/Berlin" } }
 ```
 
-`at` is a 24-hour `HH:MM`. `timeZone` is a time zone name such as `Europe/Berlin`; leave it out to use the machine's.
+`at` is a 24-hour `HH:MM`. `timeZone` is a time zone name such as `Europe/Berlin`; leave it out, or set it to `null`, to use the machine's.
 
 - On its first tick at or after that time each day, the relay pings each agent that asked open cards you have answered. The ping names the cards by number and never quotes them. If the relay wasn't running at that time, it sends when it starts later that day.
 - A card answered an hour or less before the check waits for the next day.
