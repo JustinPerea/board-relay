@@ -126,6 +126,9 @@ test('a not-yet-due agent schedule survives a real board restart, under its own 
     return o?.state === 'canceled' && fresh;
   });
   assert.equal(now.next, old.next);
+  // the board names the relay as the canceler, which is how a replay tells its own cancel from the owner's
+  const canceled = (await schedulesOf()).find((r) => r.id === old.id);
+  assert.equal(canceled.canceled?.by?.profile, 'relay');
   const after = (await whoami()).expiresAt;
   assert.notEqual(after, before);
   // the 30-day lifetime constant: expiresAt is the start of this vb serve plus exactly that, to the second

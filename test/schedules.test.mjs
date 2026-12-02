@@ -56,8 +56,10 @@ function fakeBoard(t) {
     }
     if (a0 === 'schedule' && a1 === 'cancel') {
       const r = b.table.find((x) => x.id === args[2]);
-      if (r && r.state === 'pending') { r.state = 'canceled'; r.next = null; } // the real board clears next
-      return { code: 0, stdout: '', stderr: '' };
+      if (b.onCancel) b.onCancel(r); // someone else gets in first
+      const changed = Boolean(r && r.state === 'pending');
+      if (changed) { r.state = 'canceled'; r.next = null; r.canceled = { by: { profile: opts.as ?? 'relay' }, reason: 'canceled' }; } // the real board clears next
+      return r ? ok({ schedule: r, outcome: changed ? 'canceled' : 'unchanged' }) : { code: 1, stdout: '', stderr: 'not found' };
     }
     if (a0 === 'schedule') {
       if (b.failCreate > 0) { b.failCreate -= 1; return { code: 1, stdout: '', stderr: 'nope' }; }
@@ -417,7 +419,7 @@ test('crash replay: exactly one create, none when a replacement exists, none whe
   const replay = async (build) => {
     const s = setup();
     await drive(s);
-    const old = s.board.add({ re: '7', next: null, state: 'canceled' });
+    const old = s.board.add({ re: '7', next: null, state: 'canceled', canceled: { by: { profile: 'relay' }, reason: 'canceled' } });
     build(s, old);
     s.relay.state.schedules.plans[old.id] = { kind: 'remake', phase: 'cancel', at: T0, instance: 'x', next: iso(s.t.now + DAY) };
     await drive(s, 3);
@@ -595,4 +597,52 @@ test('lostLine and asksWhy have a channel reason', () => {
   const rec = { id: 's4', by: { profile: 'bob' }, text: SECRET };
   assert.equal(schedules.lostLine(rec, 'channel', 'W'), 'Relay: schedule s4 (W) was lost when the board restarted and was not made again: its channel name is not one the relay can use; schedule it again.');
   assert.match(schedules.asksWhy(rec, 'channel', 'W', { asks: 'decisions', owner: 'Ada' }), /\(its channel name is not one the relay can use\)/);
+});
+
+const ownerCancel = (profile) => (r) => { if (r.state === 'pending') { r.state = 'canceled'; r.next = null; r.canceled = { by: { profile }, reason: 'canceled' }; } };
+
+test('a schedule canceled by its owner while the relay works on it is not remade, and nothing is posted', async () => {
+  for (const who of ['scribe', null]) {
+    const s = setup();
+    const old = s.board.add({ re: '7' });
+    s.board.onCancel = ownerCancel(who); // lands between the relay's read and its cancel
+    await restarted(s);
+    await drive(s, 3);
+    assert.equal(creates(s).length, 0);
+    assert.equal(pending(s).length, 0);
+    assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'owner-canceled');
+    assert.equal(s.board.replies.length + s.board.posts.length, 0);
+    assert.ok(s.notes.includes(`schedule ${old.id} not remade: it was canceled by someone other than the relay`));
+  }
+});
+
+test('a replayed plan finds the schedule canceled by its owner: no create, no "fell while down" line', async () => {
+  const s = setup();
+  await drive(s);
+  const old = s.board.add({ re: '7', next: null, state: 'canceled', canceled: { by: { profile: 'scribe' }, reason: 'canceled' } });
+  s.relay.state.schedules.plans[old.id] = { kind: 'remake', phase: 'cancel', at: T0, instance: 'x' }; // the crash came before plan.next was saved
+  await drive(s, 3);
+  assert.equal(creates(s).length, 0);
+  assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'owner-canceled');
+  assert.equal(s.board.replies.length, 0);
+});
+
+test('a plan already in the create phase does not create for a schedule its owner canceled', async () => {
+  const s = setup();
+  await drive(s);
+  const old = s.board.add({ re: '7', next: null, state: 'canceled', canceled: { by: { profile: null }, reason: 'canceled' } });
+  s.relay.state.schedules.plans[old.id] = { kind: 'remake', phase: 'create', at: T0, instance: 'x', next: iso(s.t.now + DAY) };
+  await drive(s, 3);
+  assert.equal(creates(s).length, 0);
+  assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'owner-canceled');
+});
+
+test('the relay asks the board for a JSON answer when it cancels, and its own cancel is remade', async () => {
+  const s = setup();
+  const old = s.board.add({ re: '7' });
+  await restarted(s);
+  await drive(s, 2);
+  assert.deepEqual(cancels(s).map((r) => r.args), [['schedule', 'cancel', old.id, '--json']]);
+  assert.equal(creates(s).length, 1);
+  assert.equal(s.board.table.find((r) => r.id === old.id).canceled.by.profile, 'relay');
 });

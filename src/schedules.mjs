@@ -247,6 +247,18 @@ function prune(relay) {
   }
 }
 
+/** Whether the board records the relay itself as the one that canceled this schedule (`canceled.by`). */
+const byRelay = (relay, rec) => String(rec?.canceled?.by?.profile ?? '').toLowerCase() === relay.cfg.relay;
+
+/** The schedule was canceled by its owner (or the board), not by the relay: that is the owner's decision, so
+ *  nothing is made again and nothing is said. */
+function ownerCanceled(relay, id, plan) {
+  relay.note(`schedule ${id} not remade: it was canceled by someone other than the relay`);
+  dropFiles(relay, id);
+  finish(relay, plan, 'owner-canceled');
+  return true;
+}
+
 const finish = (relay, plan, outcome) => { plan.phase = 'done'; plan.outcome = outcome; plan.doneAt = relay.clock(); };
 
 /** One schedule's record, whatever its state: the record, null when the board has none, undefined when unreadable. */
@@ -270,7 +282,10 @@ async function cancelPhase(relay, id, plan) {
   if (rec === undefined) return false;
   if (rec === null) { finish(relay, plan, 'missing'); return true; }
   if (rec.state === 'done') { finish(relay, plan, 'fired'); return true; }
-  if (rec.state === 'canceled') { plan.phase = 'create'; relay.save(); return 'next'; }
+  if (rec.state === 'canceled') {
+    if (!byRelay(relay, rec)) return ownerCanceled(relay, id, plan);
+    plan.phase = 'create'; relay.save(); return 'next';
+  }
   // pending: what must hold before the board is touched. A schedule the relay could not make again is never canceled.
   if (rec.re == null && !CHANNEL_RE.test(String(rec.channel))) {
     plan.kind = 'report'; plan.why = 'channel'; plan.phase = 'report';
@@ -296,9 +311,14 @@ async function cancelPhase(relay, id, plan) {
   }
   // The board clears `next` when it cancels, so the time is kept in the plan, saved before the cancel.
   if (plan.next === undefined) { plan.next = rec.next; relay.save(); }
-  await relay.board.run(['schedule', 'cancel', id]);
+  // Go on to the create only when the cancel was the relay's own: its answer says `canceled` (not `unchanged`),
+  // or the board's record names the relay as the canceler. Anyone else's cancel is the owner's decision.
+  const answer = json(await relay.board.run(['schedule', 'cancel', id, '--json']));
   const after = await readOne(relay, id);
-  if (after?.state === 'canceled') { plan.phase = 'create'; relay.save(); return 'next'; }
+  if (after?.state === 'canceled') {
+    if (answer?.outcome !== 'canceled' && !byRelay(relay, after)) return ownerCanceled(relay, id, plan);
+    plan.phase = 'create'; relay.save(); return 'next';
+  }
   if (after?.state === 'done') { dropFiles(relay, id); finish(relay, plan, 'fired'); return true; }
   return false;
 }
@@ -337,6 +357,7 @@ async function createPhase(relay, id, plan) {
   if (old === null) { finish(relay, plan, 'missing'); return true; }
   if (old.state === 'done') { dropFiles(relay, id); finish(relay, plan, 'fired'); return true; }
   if (old.state === 'pending') { plan.phase = 'cancel'; return false; } // not canceled: never create yet
+  if (!byRelay(relay, old)) return ownerCanceled(relay, id, plan);
   const profile = old.by?.profile;
   if (!validProfile(profile) || !relay.cfg.agents[profile.toLowerCase()]) {
     relay.note(`schedule ${id} not remade: its profile is no longer an agent in the config`);

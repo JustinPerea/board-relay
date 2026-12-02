@@ -209,6 +209,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **The board's channel rule, checked before the cancel (CR-02).** `CHANNEL_RE` is now the board's own `ChannelPath` (lowercase segments joined by `/`, so `www/production` passes). A channel schedule with a name the relay can't use is reported and left pending; it is never canceled first.
 
+- **Whose cancel it was (CR-03).** Measured: `vb schedule cancel <id> --json` answers `outcome: "canceled"` for a pending schedule and `"unchanged"` for a canceled or a done one (exit 0 both times), and a canceled record's `canceled.by` holds `{actor, principal, profile}` of whoever canceled it (`canceled.reason` is `canceled`, `thread_deleted`, `dropped` or `revoked`). The relay goes on to the create only when its own cancel answered `canceled` or the record names the relay as the canceler. Any other canceled record, live or on a replay, ends the plan as `owner-canceled` with a log line and nothing posted.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.

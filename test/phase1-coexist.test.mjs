@@ -61,8 +61,9 @@ function fakeBoard() {
     }
     if (a0 === 'schedule' && a1 === 'cancel') {
       const r = b.table.find((x) => x.id === args[2]);
-      if (r?.state === 'pending') { r.state = 'canceled'; r.next = null; } // the real board clears next
-      return { code: 0, stdout: '', stderr: '' };
+      const changed = r?.state === 'pending';
+      if (changed) { r.state = 'canceled'; r.next = null; r.canceled = { by: { profile: opts.as ?? 'relay' }, reason: 'canceled' }; } // the real board clears next
+      return r ? ok({ schedule: r, outcome: changed ? 'canceled' : 'unchanged' }) : { code: 1, stdout: '', stderr: 'not found' };
     }
     if (a0 === 'schedule') {
       const next = flag(args, '--at');
