@@ -218,6 +218,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **Downloaded copies are always removed (WR-03).** `advance()` drops a plan's files whenever the plan reaches `done`, and the first schedule check of a process removes `br-sched-*` folders in the temp directory that are over a day old (a crash after a download).
 
+- **The maker's principal (WR-04).** Measured: a schedule record carries `by: {actor, principal, profile}` and no stored `can`. On a `vb serve` board every profile shares the signed-in user's principal, so the check never fires there; it matters on a board where profiles come from different principals. A schedule whose `by.principal` differs from the relay's (from `vb whoami --json`) is reported as `principal` and left alone. When either side shows no principal there is nothing to compare, and the remake goes ahead as before.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.

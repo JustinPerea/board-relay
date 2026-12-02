@@ -26,7 +26,7 @@ function fakeBoard(t) {
   const b = {
     table: [], seq: 0, posts: [], replies: [], runs: [], downloads: [], whoamiFail: false, failDownload: false,
     source: 'vb serve', expiresAt: new Date(T0 + 30 * DAY).toISOString().replace(/\.\d+Z$/, 'Z'),
-    threads: {}, // root id -> channel
+    threads: {}, principal: 'local:user:me', // root id -> channel
     failCreate: 0, goneThreads: new Set(),
   };
   b.restart = () => { b.expiresAt = new Date(t.now + 30 * DAY).toISOString().replace(/\.\d+Z$/, 'Z'); };
@@ -44,7 +44,7 @@ function fakeBoard(t) {
   b.run = async (args, opts = {}) => {
     b.runs.push({ args, opts });
     const [a0, a1] = args;
-    if (a0 === 'whoami') return b.whoamiFail ? { code: 1, stdout: '', stderr: 'down' } : ok({ source: b.source, expiresAt: b.expiresAt });
+    if (a0 === 'whoami') return b.whoamiFail ? { code: 1, stdout: '', stderr: 'down' } : ok({ source: b.source, expiresAt: b.expiresAt, principal: b.principal });
     if (a0 === 'schedules') {
       const pos = args.slice(1).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--channel');
       let rows = args.includes('--all') ? b.table : b.table.filter((r) => r.state === 'pending');
@@ -779,4 +779,25 @@ test('the unconfigured line never carries an invalid profile name', () => {
   const line = schedules.lostLine(rec, 'unconfigured', 'W');
   assert.equal(line, 'Relay: schedule s4 (W) was lost when the board restarted and the relay canceled it to make it again, but its profile is no longer an agent in the relay\'s config, so it was not made again; schedule it again.');
   assert.ok(!/[`\n]|bad/.test(line));
+});
+
+test('a schedule made by another principal under an agent profile is reported, not remade under the relay\'s access', async () => {
+  const s = setup();
+  s.board.add({ re: '7', by: { profile: 'scribe', principal: 'local:user:other' }, text: SECRET });
+  const mine = s.board.add({ re: '7', by: { profile: 'scribe', principal: 'local:user:me' } });
+  const bare = s.board.add({ re: '7', by: { profile: 'scribe' } }); // no principal shown: nothing to compare
+  await restarted(s);
+  await drive(s, 3);
+  assert.deepEqual(cancels(s).map((r) => r.args[2]).sort(), [mine.id, bare.id].sort());
+  assert.equal(creates(s).length, 2);
+  assert.equal(s.board.table[0].state, 'pending');
+  assert.equal(s.relay.state.schedules.plans.s1.why, 'principal');
+  assert.match(s.board.replies.find((r) => /schedule s1 /.test(r.text)).text, /different principal than the relay's/);
+  noSecret(s);
+});
+
+test('lostLine and asksWhy for a principal that is not the relay\'s', () => {
+  const rec = { id: 's4', by: { profile: 'bob' } };
+  assert.match(schedules.lostLine(rec, 'principal', 'W'), /^Relay: schedule s4 \(W\) was lost when the board restarted and was not made again: it was made by a different principal/);
+  assert.match(schedules.asksWhy(rec, 'principal', 'W', { asks: 'decisions', owner: 'Ada' }), /\(it was made by a different principal/);
 });

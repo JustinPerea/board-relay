@@ -102,6 +102,8 @@ export function lostLine(rec, why, whenText) {
         : `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but its profile is no longer an agent in the relay's config, so it was not made again; schedule it again.`;
     case 'failed':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but the board refused the new one; schedule it again.`;
+    case 'principal':
+      return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: it was made by a different principal than the relay's, and a remake under the relay's access could give a writer more than the original had; schedule it again.`;
     case 'channel':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: its channel name is not one the relay can use; schedule it again.`;
     default:
@@ -119,6 +121,7 @@ export function asksWhy(rec, why, whenText, cfg) {
     unknown: validProfile(profile) ? `\`${profile}\` is not an agent in the relay's config` : 'its profile is not an agent in the relay\'s config',
     attachment: 'its attachment could not be downloaded again',
     channel: 'its channel name is not one the relay can use',
+    principal: 'it was made by a different principal than the relay\'s, and a remake would give it the relay\'s access',
     unconfigured: validProfile(profile) ? `\`${profile}\` is no longer an agent in the relay's config` : 'its profile is no longer an agent in the relay\'s config',
     failed: 'the board refused the new schedule',
     ended: 'its remaining sends fell while the board was down',
@@ -208,6 +211,7 @@ async function probe(relay) {
     if (!s.warned) { s.warned = true; relay.note('schedules: not a vb serve board; schedules are not remade'); }
     return true;
   }
+  s.principal = typeof who.principal === 'string' && who.principal ? who.principal : null; // for the remake's access check
   if (st.instance === null) { st.instance = who.expiresAt; s.flag = false; relay.save(); return true; }
   if (st.instance === who.expiresAt) { s.flag = false; return true; }
   return reconcile(relay, who.expiresAt);
@@ -235,8 +239,12 @@ async function reconcile(relay, expiresAt) {
     const profile = rec.by?.profile;
     const person = profile == null || profile === '';
     const agent = validProfile(profile) && relay.cfg.agents[profile.toLowerCase()];
+    // A remade schedule is the relay's own write, under the relay's access. The record keeps its maker's principal
+    // (`by.principal`; the board does not show a stored `can`), so one made by another principal is reported.
+    const foreign = typeof rec.by?.principal === 'string' && s.principal !== null && rec.by.principal !== s.principal;
     st.plans[rec.id] = person ? { kind: 'report', why: 'person', phase: 'report', at: now, instance: expiresAt }
       : !agent ? { kind: 'report', why: 'unknown', phase: 'report', at: now, instance: expiresAt }
+        : foreign ? { kind: 'report', why: 'principal', phase: 'report', at: now, instance: expiresAt }
         : { kind: 'remake', phase: 'cancel', at: now, instance: expiresAt };
   }
   // a plan for a schedule the board still holds is kept so it is not found again; once the board drops it, so do we
