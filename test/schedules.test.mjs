@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Relay } from '../src/relay.mjs';
 import { normalize } from '../src/config.mjs';
 import * as schedules from '../src/schedules.mjs';
+import { when } from '../src/ping.mjs';
 
 const dirs = [];
 const tmp = () => {
@@ -118,9 +119,9 @@ function setup(raw = {}) {
 }
 
 /** One tick of the schedules hook, awaited. The clock moves on first so a retry gap has passed. */
-async function drive(s, times = 1) {
+async function drive(s, times = 1, step = 10_000) {
   for (let i = 0; i < times; i++) {
-    s.t.now += 10_000;
+    s.t.now += step;
     schedules.tick(s.relay);
     while (s.relay.sched?.busy) await new Promise((r) => setTimeout(r, 1));
   }
@@ -231,4 +232,314 @@ test('a Relay whose board has no run is untouched by the hooks', async () => {
   schedules.streamEnded(s.relay);
   assert.equal(s.relay.state.schedules, undefined);
   s.relay.tick();
+});
+
+// ---------------------------------------------------------------- expansion
+
+const HOUR = 3600e3;
+const iso = (ms) => new Date(ms).toISOString();
+const creates = (s) => s.board.runs.filter((r) => r.args[0] === 'schedule' && r.args[1] !== 'cancel');
+const cancels = (s) => s.board.runs.filter((r) => r.args[0] === 'schedule' && r.args[1] === 'cancel');
+const lateEv = (id, re = '7', channel = 'general') => ({ cursor: '99', type: 'message.posted',
+  message: { id: '50', re, channel, text: 'x', labels: {}, deleted: false, by: { profile: 'scribe' }, schedule: { id, n: 1 } }, payload: {} });
+const noSecret = (s) => {
+  const all = JSON.stringify([s.board.runs.map((r) => r.args), s.board.replies, s.board.posts.map((p) => p.text), s.notes, s.fb.calls]);
+  assert.ok(!all.includes(SECRET), 'the schedule text appears in a write, note or ping');
+};
+
+test('a one-off already due is remade with --in 2s and the sent-late line goes out once', async () => {
+  const s = setup();
+  const old = s.board.add({ re: '7', text: SECRET, next: iso(T0 - 60_000) });
+  await restarted(s);
+  await drive(s, 2);
+  const [c] = creates(s);
+  assert.deepEqual(c.args.slice(c.args.indexOf('--in'), c.args.indexOf('--in') + 2), ['--in', '2s']);
+  assert.ok(!c.args.includes('--at'));
+  const fresh = pending(s)[0];
+  const plan = s.relay.state.schedules.plans[old.id];
+  assert.match(plan.lateOf, /^\d\d:\d\d$/);
+  await schedules.onSent(s.relay, lateEv(fresh.id));
+  await schedules.onSent(s.relay, lateEv(fresh.id));
+  const late = s.board.replies.filter((r) => r.text.includes('sent late'));
+  assert.equal(late.length, 1);
+  assert.equal(late[0].thread, '7');
+  assert.equal(late[0].text, `Relay: sent late: the board was down at its time (${plan.lateOf}).`);
+  noSecret(s);
+});
+
+test('a one-off 1 to 5000 ms ahead is remade with --in N s and gets no late line', async () => {
+  const s = setup();
+  await drive(s);
+  s.board.add({ re: '7', next: iso(s.t.now + 10_000 + 3500) });
+  s.board.restart();
+  s.relay.sched.flag = true;
+  s.t.now += 10_000;
+  await drive(s, 1, 0);
+  const [c] = creates(s);
+  assert.deepEqual(c.args.slice(c.args.indexOf('--in'), c.args.indexOf('--in') + 2), ['--in', '4s']);
+  const plan = Object.values(s.relay.state.schedules.plans)[0];
+  assert.equal(plan.lateOf, undefined);
+  await schedules.onSent(s.relay, lateEv(pending(s)[0].id));
+  assert.equal(s.board.replies.filter((r) => r.text.includes('sent late')).length, 0);
+});
+
+test('remakeTiming for one-offs and repeats', () => {
+  const now = T0;
+  const one = (ms) => schedules.remakeTiming({ next: iso(now + ms), every: null }, now);
+  assert.deepEqual(one(-1).args, ['--in', '2s']);
+  assert.equal(one(-1).late, true);
+  assert.equal(one(0).late, true);
+  assert.equal(one(1500).late, false);
+  assert.deepEqual(one(1500).args, ['--in', '2s']);
+  assert.deepEqual(one(3001).args, ['--in', '4s']);
+  assert.deepEqual(one(5000).args, ['--in', '5s']);
+  assert.deepEqual(one(5001).args, ['--at', iso(now + 5001)]);
+  const rep = (over) => schedules.remakeTiming({ every: HOUR, times: 10, sent: 2, until: null, next: iso(now - 2.5 * HOUR), ...over }, now);
+  const r = rep({});
+  assert.equal(r.skipped, 3);
+  assert.equal(r.newNext, now - 2.5 * HOUR + 3 * HOUR);
+  assert.equal(r.remaining, 5);
+  assert.deepEqual(r.args, ['--every', '3600s', '--at', iso(r.newNext), '--times', 5]);
+  assert.equal(rep({ next: iso(now + HOUR) }).skipped, 0);
+  assert.deepEqual(rep({ times: null, until: iso(now + 9 * HOUR) }).args.slice(-2), ['--until', iso(now + 9 * HOUR)]);
+  assert.deepEqual(rep({ times: 4, sent: 1 }), { none: 'ended' });
+  assert.deepEqual(rep({ times: null, until: iso(now) }), { none: 'ended' });
+  assert.equal(rep({ next: iso(now + 5000) }).skipped, 1);
+});
+
+test('a repeat is remade at its next time, counts skipped sends against --times, and the thread says so', async () => {
+  const s = setup();
+  await drive(s);
+  s.board.add({ re: '7', every: HOUR, times: 10, sent: 2, next: iso(s.t.now - 2.5 * HOUR) });
+  s.board.restart();
+  s.relay.sched.flag = true;
+  await drive(s, 1, 0);
+  const [c] = creates(s);
+  assert.deepEqual(c.args.slice(c.args.indexOf('--every')), ['--every', '3600s', '--at', iso(s.t.now + 0.5 * HOUR), '--times', '5', '--json']);
+  assert.match(s.board.replies[0].text, /3 missed sends were skipped\.$/);
+});
+
+test('a repeat with nothing left is canceled, not remade, and the thread says so', async () => {
+  const s = setup();
+  await drive(s);
+  const old = s.board.add({ re: '7', every: HOUR, times: 4, sent: 1, text: SECRET, next: iso(s.t.now - 2.5 * HOUR) });
+  s.board.restart();
+  s.relay.sched.flag = true;
+  await drive(s, 2, 0);
+  assert.equal(creates(s).length, 0);
+  assert.equal(s.board.table.find((r) => r.id === old.id).state, 'canceled');
+  assert.equal(s.board.replies.length, 1);
+  assert.match(s.board.replies[0].text, /its remaining sends fell while the board was down, so it was not made again\.$/);
+  noSecret(s);
+});
+
+test('the person\'s lost schedule is reported once, never remade or canceled', async () => {
+  const s = setup();
+  s.board.add({ by: { profile: null }, re: '7', text: SECRET });
+  s.board.add({ by: { profile: null }, channel: 'general', text: SECRET });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(creates(s).length, 0);
+  assert.equal(cancels(s).length, 0);
+  assert.equal(s.board.replies.length, 1);
+  assert.equal(s.board.replies[0].thread, '7');
+  assert.match(s.board.replies[0].text, /^Relay: your schedule s1 \(.*\) was lost when the board restarted; schedule it again\.$/);
+  assert.equal(s.board.posts.length, 1);
+  assert.equal(s.board.posts[0].channel, 'general');
+  assert.match(s.board.posts[0].text, /your schedule s2 .* was lost when the board restarted; schedule it again/);
+  assert.equal(pending(s).length, 2);
+  noSecret(s);
+});
+
+test('a schedule under a profile the config does not name is reported, not remade', async () => {
+  const s = setup();
+  s.board.add({ by: { profile: 'stranger' }, re: '7' });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(creates(s).length, 0);
+  assert.equal(cancels(s).length, 0);
+  assert.match(s.board.replies[0].text, /by `stranger` .* was not made again: `stranger` is not an agent in the relay's config\.$/);
+});
+
+test('a thread whose root is gone: no cancel, no create, a note', async () => {
+  const s = setup();
+  s.board.goneThreads.add('7');
+  const old = s.board.add({ re: '7' });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(creates(s).length, 0);
+  assert.equal(cancels(s).length, 0);
+  assert.ok(s.notes.includes(`schedule ${old.id} not remade: its thread #7 is gone`));
+  assert.equal(s.relay.state.schedules.plans[old.id].phase, 'done');
+});
+
+test('attachments: downloaded before the cancel and attached again; a failed download reports and cancels nothing', async () => {
+  const s = setup();
+  s.board.add({ attachments: [{ id: 'a1', name: '../we ird.txt', size: 10 }] });
+  await restarted(s);
+  await drive(s, 2);
+  const [c] = creates(s);
+  const at = c.args[c.args.indexOf('--attach') + 1];
+  assert.match(path.basename(at), /^we_ird\.txt$/);
+  assert.ok(!fs.existsSync(path.dirname(at)), 'the private download folder is removed');
+  assert.ok(s.board.runs.findIndex((r) => r.args[0] === 'download') < s.board.runs.findIndex((r) => r.args[1] === 'cancel'));
+
+  const f = setup();
+  f.board.failDownload = true;
+  f.board.add({ re: '7', attachments: [{ id: 'a1', name: 'f.txt', size: 10 }] });
+  await restarted(f);
+  await drive(f, 2);
+  assert.equal(creates(f).length, 0);
+  assert.equal(cancels(f).length, 0);
+  assert.match(f.board.replies[0].text, /could not be made again with its attachment; schedule it again\.$/);
+});
+
+test('crash replay: exactly one create, none when a replacement exists, none when the old one fired', async () => {
+  const replay = async (build) => {
+    const s = setup();
+    await drive(s);
+    const old = s.board.add({ re: '7', next: null, state: 'canceled' });
+    build(s, old);
+    s.relay.state.schedules.plans[old.id] = { kind: 'remake', phase: 'cancel', at: T0, instance: 'x', next: iso(s.t.now + DAY) };
+    await drive(s, 3);
+    return s;
+  };
+  const a = await replay(() => {});
+  assert.equal(creates(a).length, 1);
+  assert.equal(pending(a).length, 1);
+
+  const b = await replay((s, old) => {
+    s.board.add({ re: '7', text: old.text, state: 'done', createdAt: iso(T0 + 5000), by: { profile: 'scribe' } });
+  });
+  assert.equal(creates(b).length, 0);
+  assert.ok(b.relay.state.schedules.plans.s1.newId);
+
+  const c = await replay((s, old) => { old.state = 'done'; });
+  assert.equal(creates(c).length, 0);
+  assert.equal(c.relay.state.schedules.plans.s1.outcome, 'fired');
+});
+
+test('a second restart remakes a remade schedule again, exactly once', async () => {
+  const s = setup();
+  s.board.add({ re: '7' });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(pending(s).length, 1);
+  const first = pending(s)[0].id;
+  s.board.restart();
+  schedules.streamEnded(s.relay);
+  await drive(s, 3);
+  assert.equal(pending(s).length, 1);
+  assert.notEqual(pending(s)[0].id, first);
+  assert.equal(s.board.table.find((r) => r.id === first).state, 'canceled');
+  assert.equal(creates(s).length, 2);
+});
+
+test('a reported schedule that stays pending is not reported again on a later restart', async () => {
+  const s = setup();
+  s.board.add({ by: { profile: null }, re: '7' });
+  await restarted(s);
+  await drive(s, 2);
+  s.board.restart();
+  schedules.streamEnded(s.relay);
+  await drive(s, 3);
+  assert.equal(s.board.replies.length, 1);
+  assert.ok(s.relay.state.schedules.plans.s1, 'the plan is kept while the board still lists it');
+});
+
+test('an empty board after a restart writes nothing and saves the new instance', async () => {
+  const s = setup();
+  await restarted(s);
+  await drive(s, 2);
+  assert.deepEqual(s.board.runs.filter((r) => ['schedule', 'post', 'reply'].includes(r.args[0])), []);
+  assert.equal(s.relay.state.schedules.instance, s.board.expiresAt);
+});
+
+test('candidates are handled in ascending id order', async () => {
+  const s = setup();
+  for (let i = 0; i < 11; i++) s.board.add({ by: { profile: null }, re: '7' });
+  await restarted(s);
+  await drive(s, 3);
+  const ids = s.board.replies.map((r) => Number(/schedule s(\d+)/.exec(r.text)[1]));
+  assert.deepEqual(ids, [...ids].sort((a, b) => a - b));
+  assert.equal(ids.length, 11);
+});
+
+test('lostLine for each reason names no text and the right action', () => {
+  const rec = { id: 's4', by: { profile: 'bob' }, text: SECRET };
+  assert.equal(schedules.lostLine(rec, 'person', 'W'), 'Relay: your schedule s4 (W) was lost when the board restarted; schedule it again.');
+  assert.equal(schedules.lostLine(rec, 'unknown', 'W'), 'Relay: schedule s4 by `bob` (W) was lost when the board restarted and was not made again: `bob` is not an agent in the relay\'s config.');
+  assert.ok(!schedules.lostLine({ ...rec, by: { profile: 'bad name!' } }, 'unknown', 'W').includes('bad name'));
+  assert.equal(schedules.lostLine(rec, 'attachment', 'W'), 'Relay: schedule s4 (W) was lost when the board restarted and could not be made again with its attachment; schedule it again.');
+  assert.equal(schedules.lostLine(rec, 'ended', 'W'), 'Relay: schedule s4 was lost when the board restarted, and its remaining sends fell while the board was down, so it was not made again.');
+  for (const why of ['person', 'unknown', 'attachment', 'ended']) assert.ok(!schedules.lostLine(rec, why, 'W').includes(SECRET));
+});
+
+test('asksWhy names no action for the reader to take', () => {
+  const cfg = { asks: 'decisions', owner: 'Ada' };
+  const rec = { id: 's4', by: { profile: 'bob' } };
+  for (const why of ['person', 'unknown', 'attachment', 'ended']) {
+    const t = schedules.asksWhy(rec, why, 'W', cfg);
+    assert.ok(!/schedule it again/.test(t), t);
+    assert.ok(!t.endsWith('.'));
+    assert.match(t, /the relay posts nothing in `decisions`, which holds only decision cards$/);
+  }
+  assert.match(schedules.asksWhy({ id: 's4', by: { profile: null } }, 'person', 'W', cfg), /by Ada in `decisions` .* \(it is Ada's own schedule\)/);
+  assert.match(schedules.asksWhy({ id: 's4', by: { profile: 'x y' } }, 'unknown', 'W', cfg), /by an unnamed profile .* \(its profile is not an agent|not an agent in the relay's config\)/);
+});
+
+test('the asks channel gets no relay line: the fallback is told, with a pinned sentence and no text', async () => {
+  const s = setup({ fallback: 'lead' });
+  s.board.threads['9'] = 'decisions';
+  const mine = s.board.add({ by: { profile: null }, channel: 'decisions', text: SECRET });
+  s.board.add({ by: { profile: null }, channel: 'decisions', re: '9', text: SECRET });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(s.board.replies.length, 0);
+  assert.equal(s.board.posts.length, 0);
+  assert.equal(s.fb.calls.length, 2);
+  const w = when(new Date(Date.parse(mine.next)));
+  assert.equal(s.fb.calls[0].text, `[Board relay, automated. Not Ada's word.]\nThere is task news for \`Ada\` on the board and the ping was not delivered: schedule s1 (${w}) by Ada in \`decisions\` was lost when the board restarted and was not made again (it is Ada's own schedule); the relay posts nothing in \`decisions\`, which holds only decision cards.\nThreads: #decisions\nRead: agent-board --as lead read decisions`);
+  assert.match(s.fb.calls[1].text, /\nThreads: #9\nRead: agent-board --as lead read 9$/);
+  assert.ok(s.notes.includes('schedule s1 not reported in the asks channel; told lead'));
+  noSecret(s);
+});
+
+test('the asks channel with no fallback that can be told: nothing delivered, the log says so', async () => {
+  for (const raw of [{}, { fallback: 'lead', agents: { lead: { wake: { type: 'claude-session', name: 'Lead', enabled: false } } } }]) {
+    const s = setup(raw);
+    s.board.add({ by: { profile: null }, channel: 'decisions' });
+    await restarted(s);
+    await drive(s, 2);
+    assert.equal(s.fb.calls.length, 0);
+    assert.equal(s.board.replies.length + s.board.posts.length, 0);
+    assert.ok(s.notes.includes('schedule s1 not reported in the asks channel; no fallback that can be told'), s.notes.join('\n'));
+  }
+});
+
+test('an agent schedule in a thread in the asks channel is remade with no thread line, only a log line', async () => {
+  const s = setup({ fallback: 'lead' });
+  s.board.threads['9'] = 'decisions';
+  const old = s.board.add({ re: '9', channel: 'decisions' });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(creates(s).length, 1);
+  assert.equal(s.board.replies.length, 0);
+  assert.ok(s.notes.includes(`remade schedule ${old.id} as s2 agent=scribe`));
+  await schedules.onSent(s.relay, lateEv('s2', '9', 'decisions'));
+  assert.equal(s.board.replies.length, 0);
+});
+
+test('a failure inside onSent is caught, noted, and the pings are still held', async () => {
+  const s = setup();
+  const old = s.board.add({ re: '7', next: iso(T0 - 60_000) });
+  await restarted(s);
+  await drive(s, 2);
+  const fresh = pending(s)[0];
+  assert.equal(s.relay.state.schedules.plans[old.id].newId, fresh.id);
+  s.relay.board.reply = async () => { throw new Error('board down'); };
+  const ev = lateEv(fresh.id);
+  await s.relay.onEvent(ev);
+  assert.ok(s.relay.held.scribe?.items.some((i) => i.kind === 'schedule'));
+  assert.ok(s.notes.some((n) => n.startsWith('schedule note failed: ')));
 });
