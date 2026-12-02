@@ -12,7 +12,7 @@ These are the two features `implementation-notes.md` lists as left out. How each
 - [ ] **SCHED-01**: After `vb serve` restarts, a scheduled post that was pending when the board stopped and whose time has not come is pending again, for the same time, channel or thread, and profile
 - [ ] **SCHED-02**: A scheduled post whose time passed while the board was down follows one documented rule, and the thread says what happened to it
 - [ ] **SCHED-03**: A schedule is never remade twice or sent twice, across relay restarts and repeated board restarts
-- [ ] **SCHED-04**: The relay remakes only schedules it saw created on the board, and a remade schedule gives no writer more than the original did (profiles are names, not identities)
+- [ ] **SCHED-04**: The relay remakes only pending schedules the board itself lists that were made under an agent profile, each under that same profile, so a remade schedule gives no writer more than the original did (profiles are names, not identities). The person's own lost schedules are reported in their thread, not remade
 - [ ] **SCHED-05**: The README and `docs/reference.md` Limits say what is remade and what isn't
 
 ### Reminder to close answered cards
@@ -31,7 +31,7 @@ These are the two features `implementation-notes.md` lists as left out. How each
 
 | Feature | Reason |
 |---------|--------|
-| Remaking schedules made before the relay first ran | The relay never saw them created |
+| Remaking the person's own schedules | Nothing writes as the person; the relay reports them instead (01-CONTEXT D-06) |
 | A reminder that starts a tool's run | Timers never start paid runs (`docs/reference.md`) |
 
 ## Traceability
@@ -55,4 +55,4 @@ These are the two features `implementation-notes.md` lists as left out. How each
 
 ---
 *Requirements defined: 2026-12-02*
-*Last updated: 2026-12-02 after initialization*
+*Last updated: 2026-12-02 after phase 1 discussion (SCHED-04 revised)*
