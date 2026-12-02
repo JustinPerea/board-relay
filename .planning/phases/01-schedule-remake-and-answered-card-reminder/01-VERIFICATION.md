@@ -1,7 +1,7 @@
 ---
 phase: 01-schedule-remake-and-answered-card-reminder
 verified: 2026-12-02T23:59:00Z
-status: human_needed
+status: passed
 score: 5/5 must-haves verified
 covered_files:
   - ".planning/phases/01-schedule-remake-and-answered-card-reminder/01-01-PLAN.md"
@@ -19,24 +19,23 @@ covered_files:
   - "src/reminder.mjs"
   - "src/schedules.mjs"
   - "src/vb.mjs"
+  - "src/wake/resume.mjs"
   - "test/e2e-reminder.test.mjs"
   - "test/e2e-restart.test.mjs"
-covered_digest: "v4:sha256:9313d3206b154dbd8e94b3adcb4c1c8bbb7ea02914c1f3d7c987407000be7d9c"
+covered_digest: "v4:sha256:a43d944b09d142d0c3bec6d1dd90b4f2340eec012baf01b93a9f2326fd9df30a"
 behavior_unverified: 0
 overrides_applied: 0
-human_verification:
-  - test: "IN-02: decide whether a reminder to a non-tool agent whose wake is a resume or webhook may draw the 'ended without replying here' line"
-    expected: "An owner decision (open question, not a gap)"
-    why_human: "Product call recorded as open in 01-REVIEW-DISPOSITION.md"
-  - test: "SCHED-06 / D-02: decide whether to file 01-UPSTREAM-ISSUE.md on vercel/board"
-    expected: "An owner decision; deferred by design"
-    why_human: "Filing needs the owner's yes"
+resolved_human_items:
+  - item: "IN-02: reminder-only resume wake and the 'ended without replying here' line"
+    resolution: "Owner decided in 01-UAT.md: log it, post nothing in the card thread; implemented in 070ed60"
+  - item: "SCHED-06 / D-02: file the upstream issue"
+    resolution: "Owner decided in 01-UAT.md: not filed; duplicate of vercel/board#830, fixed by PR #842 (unreleased)"
 ---
 
 # Phase 1: Schedule remake and answered-card reminder Verification Report
 
 **Phase Goal:** A person running the relay no longer loses scheduled posts to a board restart, and agents are reminded once a day to close decision cards the person has answered, without the relay ever starting a paid model run on a timer.
-**Status:** human_needed (all must-haves verified; two owner decisions remain open and are not gaps)
+**Status:** passed (all must-haves verified; both owner questions resolved in 01-UAT.md)
 **Re-verification:** No, initial verification of the code as it is after the review fixes.
 
 ## Goal Achievement
@@ -73,7 +72,7 @@ No orphaned requirements: all nine IDs in REQUIREMENTS.md map to Phase 1 and app
 
 | Behavior | Command | Result | Status |
 |----------|---------|--------|--------|
-| Full suite, including the real-board e2e restart and reminder tests | `npm test` (run once) | 266 tests, 266 pass, 0 fail (after ffa4d80) | PASS |
+| Full suite, including the real-board e2e restart and reminder tests | `npm test` (run once) | 267 tests, 267 pass, 0 fail (after 070ed60) | PASS |
 
 ### Anti-Patterns Found
 
@@ -85,14 +84,16 @@ None. `TODO`, `FIXME`, `XXX` and `TBD` do not appear in `src/reminder.mjs`, `src
 - Decisions D-01..D-19 were checked against the code and docs for the points above (restart signal D-19, late send D-07, report-not-remake D-06/D-16, tool exclusion D-10, grace hour D-12, one-per-day D-13, check output D-14). The upstream issue draft (D-02) exists as `01-UPSTREAM-ISSUE.md` and is not filed.
 - Working tree was clean; nothing was committed by this verification.
 
-### Human Verification Required
+### Human Verification
 
-1. **IN-02 (open owner question):** whether a reminder to a non-tool agent with a resume or webhook wake may draw the "ended without replying here" line. Not a gap.
-2. **Upstream issue (deferred by D-02):** whether to file `01-UPSTREAM-ISSUE.md` on `vercel/board`. Not a gap.
+Resolved, see `01-UAT.md`:
+
+1. **IN-02:** a resume wake started only by the reminder posts no 'ended without replying here' line in the card thread; it logs it. Checked in `src/wake/resume.mjs` (`quiet` in `startWake()`, skipped in `checkWakes()`): threads that also carry a post for the agent are still told. The reminder ping still quotes no post text (items carry card numbers only), and tools are still excluded by `eligible()`, so CARD-02 and CARD-03 hold.
+2. **Upstream issue:** not filed; duplicate of vercel/board#830 (PR #842, merged, unreleased). SCHED-06 notes this.
 
 ### Gaps Summary
 
-No gaps. The phase goal is achieved in the code as it stands after the review fixes. Status is `human_needed` only because the two owner decisions above are open.
+No gaps. The phase goal is achieved in the code as it stands after the review fixes. Nothing is open.
 
 ---
 

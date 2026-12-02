@@ -6,7 +6,7 @@ This milestone adds the two features `implementation-notes.md` lists as left out
 
 ## Phases
 
-- [ ] **Phase 1: Schedule remake and answered-card reminder** - Scheduled posts survive a board restart, and agents get a daily nudge to close answered decision cards
+- [x] **Phase 1: Schedule remake and answered-card reminder** - Scheduled posts survive a board restart, and agents get a daily nudge to close answered decision cards (completed 2026-12-02)
 
 ## Phase Details
 
@@ -21,7 +21,7 @@ This milestone adds the two features `implementation-notes.md` lists as left out
   4. The reminder never starts a tool's run, and `board-relay check` reports the reminder setting.
   5. The README and `docs/reference.md` say what is remade after a restart and what isn't, and document the reminder setting.
 
-**Plans**: 3/3 plans executed
+**Plans**: 3/3 plans complete
 
 Plans:
 **Wave 1**
@@ -37,4 +37,4 @@ Plans:
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Schedule remake and answered-card reminder | 3/3 | In Progress | - |
+| 1. Schedule remake and answered-card reminder | 3/3 | Complete    | 2026-12-02 |
