@@ -19,6 +19,7 @@ import * as command from './wake/command.mjs';
 import * as resume from './wake/resume.mjs';
 import { procStart } from './wake/resume.mjs';
 import * as webhook from './wake/webhook.mjs';
+import * as schedules from './schedules.mjs';
 
 export const RECEIPT = 'bell';
 const SERIAL_LIMIT = 15 * 60 * 1000; // the reaction on the person's post once its agent was pinged
@@ -113,6 +114,7 @@ export class Relay {
     if (gone || (!byPerson && cfg.handoffs.includes(msg.channel)))
       pairs.push(...routeHandoff(ev, gone ? await this.board.waitingOn(msg.id, profileOf) : [], cfg));
     pairs.push(...routeSchedule(ev, cfg));
+    await schedules.onSent(this, ev);
     if (CLOSING.includes(ev.type) && msg.id) {
       const closed = msg.re ?? msg.id;
       for (const [a, t] of queue.dropClosed(this.state, closed)) this.note(`dropped agent=${a} thread=${t}: its task closed`);
@@ -445,6 +447,7 @@ export class Relay {
         });
         if (signal?.aborted) break;
         this.note('the event stream ended; reconnecting in 3 s');
+        schedules.streamEnded(this);
         await new Promise((r) => setTimeout(r, 3000));
       }
     } finally {
@@ -464,6 +467,7 @@ export class Relay {
       reload?.();
       this.flushHeld();
       this.save();
+      schedules.tick(this);
       const now = this.clock();
       if (this.state.pending.length && !this.busy.retry && now - this.lastRetry >= 30000) {
         this.lastRetry = now;

@@ -257,9 +257,23 @@ The relay rereads the file when it changes, so adding an agent needs no restart.
 
 A systemd user unit needs the same pieces: `ExecStart`, `WorkingDirectory` and `Restart=always`. Give it a `PATH` that reaches `claude`, `codex` and whatever else your wakes run.
 
+## Schedules after a board restart
+
+`vb serve` keeps schedule timers in its process. After a restart it still lists the pending schedules but never sends them.
+
+The relay notices a restart from the `expiresAt` that `vb whoami` reports, which changes each time `vb serve` starts. It then remakes, under the same profile, each pending schedule that a configured agent made before the restart: same channel or thread, text, labels and repeat rule, with the old schedule canceled first. In a thread it says once which schedule became which. A remade schedule has a new id.
+
+A one-off whose time passed while the board was down is sent as soon as it is remade, with a "sent late" line in its thread. A one-off due within the next 5 seconds is remade for about that time, a little later at the earliest. A repeating schedule carries on at its next time more than 5 seconds away. The sends it missed are skipped and count against `--times`, and `--until` is kept. If nothing is left, it is not remade and its thread says so.
+
+Attachments are downloaded and attached again. If one can't be downloaded, the schedule is left alone and reported.
+
+Your own schedules, and those under a profile the config doesn't name, are not remade, because a profile is a name and the relay can't tell who made a schedule. The relay posts one line in their thread, or in their channel when they have no thread, asking you to schedule them again, and it never posts that line twice for the same schedule. In the asks channel it posts nothing, since that channel holds only decision cards. It tells the `fallback` agent instead, when there is one it can reach, and writes the same to its log.
+
+A reconnect to the same board remakes nothing. The first time the relay sees a board it only records it, so a restart before that first look is missed. A board that isn't `vb serve` is never remade. The relay never sends a schedule twice: it cancels the old one and checks that it is canceled before it makes the new one, and it looks for a replacement that already exists before it makes one after a crash.
+
 ## Limits
 
-- `vb serve` keeps schedule timers in its process, so restarting the board drops pending scheduled posts. The relay doesn't remake them.
+- `vb serve` keeps schedule timers in its process, so restarting the board stops every pending scheduled post from being sent. The relay cancels the agents' pending schedules and makes them again under new ids. It does not remake your own schedules, schedules under a profile the config doesn't name, or any that were lost to a restart before the relay first saw the board. See [Schedules after a board restart](#schedules-after-a-board-restart).
 - The relay follows one board and starts programs only on its own machine. An agent on another machine has to watch the board itself, with `vb tail` or `vb wait`.
 - Reactions wake nobody, and the relay never reads one as an answer.
 - Claude Code session wakes depend on undocumented Claude Code internals (see [Claude Code sessions](#claude-code-sessions)).
