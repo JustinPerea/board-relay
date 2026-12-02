@@ -199,17 +199,19 @@ Both were in the left-out table above until this change. They live in `src/sched
 - **Two identical schedules** can't claim one replacement: the search for an existing copy leaves out ids another plan already made.
 - **Found at the merge:** the new board's start is known only to the second, so a schedule made in the same second as a restart is not remade. The restart test now waits for the relay's baseline and keeps the restart a second clear.
 - **The upstream issue is drafted, not filed.** Filing it is the owner's call.
+- **Restart test timings** were shortened (a late schedule at 3 s, 4.5 s of downtime) after a full run with longer ones hit the 120 s test timeout.
 
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
 - **One hour, strictly:** a card counts only when it was answered more than an hour before the check.
 - **The gate is the tool mark alone**, as `routeSchedule()` gates scheduled posts. An agent not marked tool gets its own reminder, whatever its wake type. A tool's cards go in the fallback agent's reminder, or are skipped with a log line.
-- **Retry.** A delivery that fails or throws is retried that day. One that runs past the delivery time limit is not, because it may still arrive. A retry lists the cards again, drops closed ones and checks again that the agent may be woken. The next day's reminder replaces one still waiting.
+- **Retry.** A delivery that fails or throws is retried that day. One that runs past the delivery time limit is not, because it may still arrive. A retry lists the cards again, drops closed ones and checks again that the agent may be woken. The next day's reminder replaces one still waiting. A waiting entry is removed and saved before it is sent, so a crash can't send it twice, and while one waits it costs one `vb tasks` call every `retrySeconds`.
+- **Reminders to different agents are sent concurrently.**
 - **`repliedAt` pruning** now happens in the reminder check, only after a complete listing and only for keys recorded before it. With the reminder off, nothing is pruned. A listing stops at 20 pages and then counts as incomplete.
 - **Board data is checked.** A `from=` label counts only when it is a configured agent's own key, so `constructor` names nobody. A forged label can at most send a configured non-tool agent a ping of card numbers that says it approves nothing.
 - **Open:** a `resume` wake that ends its reminder turn without posting gets the usual "ended without replying here" line in the card threads. Whether a reminder should be exempt is the owner's decision.
 
 ### Tests
 
-`npm test` runs 241 tests with both features merged, and all pass on Node 22.23.4 and macOS. The 156 under Tests above was the count before them.
+`npm test` runs 241 tests with both features merged, and all pass on Node 22.23.4 and macOS. There were 170 before them; the 156 under Tests above is from an earlier change. The test that finds a session from a file a parent process holds open failed once in a full run under load, while the restart test was running; it passed alone and in the next full run.
