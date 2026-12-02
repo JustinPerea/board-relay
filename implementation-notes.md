@@ -81,6 +81,17 @@ Added before the repo goes public, on the owner's request: recipes for Cursor CL
 
 Not covered by tests: the `claude -p` messenger itself (it needs a logged-in Claude Code), and following a resumed tool across a relay restart.
 
+### No test reaches a model (2026-12-02)
+
+`npm test` loads `test/setup/no-live-models.mjs` with `node --import` before any test file. No test called a model before this. But the end-to-end test's relay runs in its own process with the real adapters, and its `claude-session` agent read this machine's real `~/.claude/sessions`. So a live session with a matching name would have started a real `claude -p`. The setup closes that, and it reaches child processes as well as the test process:
+
+- `NODE_OPTIONS` carries the setup to every node process started under the test run, including the relay, agent-board and `vb serve`.
+- A folder of stubs for `claude`, `codex`, `cursor-agent`, `devin`, `hermes` and other agent CLIs goes first on `PATH`. A shell script or a program started by name gets a stub that exits 97, even in a wake that trims its environment.
+- `CLAUDE_CONFIG_DIR` points at an empty folder, so the session wake sees no live session.
+- In each process, `fetch`, `http(s).request` and `child_process` throw for a model host or an agent CLI.
+
+The check is a denylist, not an allowlist: the webhook tests need their local server and `example.com`. `test/no-live-models.test.mjs` checks each part and that `package.json` still loads the setup. This was set up for orchestrate-gsd, which sends this repo's plans to outside workers and runs `npm test` after each merge (`.planning/orchestrate-gsd.json`).
+
 ## Pre-publish scan
 
 `scripts/scan.mjs` checks every tracked and untracked file and the full git history (commit metadata, messages and every added line) for key and token shapes, private key blocks, JWTs, bearer tokens, assigned secrets, email addresses, IP addresses, tailnet host names, home-folder paths and session ids. It also takes a denylist file. The denylist used before the first push was built from the original board's agent names, session names and folders, plus the owner's names, accounts, host names and the original's file names. It is kept outside the repo, and the scan prints rule names and line numbers, never the matched text.
