@@ -128,3 +128,55 @@ test('a not-yet-due agent schedule survives a real board restart, under its own 
   const drift = Math.abs(Date.parse(after) - INSTANCE_LIFETIME_MS - readyAt);
   assert.ok(drift < 10000, `expiresAt minus the lifetime is ${drift} ms from the ready line`);
 });
+
+/** Every message object in a `vb read --json` document. */
+const messagesIn = (doc) => {
+  const out = [];
+  const walk = (o) => {
+    if (Array.isArray(o)) o.forEach(walk);
+    else if (o && typeof o === 'object') {
+      if ('id' in o && 'by' in o && 'text' in o) out.push(o);
+      Object.values(o).forEach(walk);
+    }
+  };
+  walk(doc);
+  return out;
+};
+const readJson = async (target) => messagesIn(JSON.parse((await person(['read', String(target), '--json'])).stdout));
+
+test('a late one-off is sent once with its thread line, the person\'s schedule is reported once, and a second restart remakes once', async () => {
+  const root = await scribe(['post', 'general', 'a thread for a late schedule']);
+  assert.equal(root.code, 0, root.stderr);
+  const rootId = root.stdout.trim().split(/\s+/)[0];
+  const lateMade = await scribe(['schedule', rootId, '--file', '-', '--in', '3s', '--json'], 'late-one');
+  assert.equal(lateMade.code, 0, lateMade.stderr);
+  const mine = await person(['schedule', 'general', '--file', '-', '--in', '1h', '--json'], 'mine');
+  assert.equal(mine.code, 0, mine.stderr);
+  const mineId = JSON.parse(mine.stdout).schedule.id;
+
+  await stopServe();
+  await sleep(4500); // the 3 s schedule falls due while the board is down
+  await startServe();
+
+  await until('the late schedule to be sent with its line', async () => {
+    const m = await readJson(rootId);
+    return m.filter((x) => x.text === 'late-one').length === 1
+      && m.filter((x) => x.by?.profile === 'relay' && /sent late: the board was down at its time \(\d\d:\d\d\)/.test(x.text)).length === 1;
+  });
+  const about = (m) => m.filter((x) => x.by?.profile === 'relay' && new RegExp(`your schedule ${mineId} .* was lost when the board restarted; schedule it again`).test(x.text));
+  await until('the person\'s schedule to be reported', async () => about(await readJson('general')).length === 1);
+  const mineNow = (await schedulesOf()).find((r) => r.id === mineId);
+  assert.equal(mineNow.state, 'pending', 'the person\'s schedule is not canceled');
+  assert.equal((await schedulesOf()).filter((r) => r.text === 'mine').length, 1, 'and not made again');
+
+  // a second restart: the agent's not-yet-due schedule is made again once more, the person's is not reported twice
+  await stopServe();
+  await startServe();
+  await until('the tracer schedule to be made again once more', async () => {
+    const all = (await schedulesOf()).filter((r) => r.text === 'tracer-not-due');
+    return all.filter((r) => r.state === 'pending').length === 1 && all.filter((r) => r.state === 'canceled').length === 3;
+  });
+  await sleep(1000);
+  assert.equal(about(await readJson('general')).length, 1, 'reported once, not again');
+  assert.equal((await readJson(rootId)).filter((x) => x.text === 'late-one').length, 1, 'the late schedule was sent once');
+});

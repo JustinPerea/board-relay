@@ -114,6 +114,7 @@ export class Relay {
     if (gone || (!byPerson && cfg.handoffs.includes(msg.channel)))
       pairs.push(...routeHandoff(ev, gone ? await this.board.waitingOn(msg.id, profileOf) : [], cfg));
     pairs.push(...routeSchedule(ev, cfg));
+    await schedules.onSent(this, ev);
     if (CLOSING.includes(ev.type) && msg.id) {
       const closed = msg.re ?? msg.id;
       for (const [a, t] of queue.dropClosed(this.state, closed)) this.note(`dropped agent=${a} thread=${t}: its task closed`);

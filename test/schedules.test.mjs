@@ -270,7 +270,7 @@ test('a one-off already due is remade with --in 2s and the sent-late line goes o
 test('a one-off 1 to 5000 ms ahead is remade with --in N s and gets no late line', async () => {
   const s = setup();
   await drive(s);
-  s.board.add({ re: '7', next: iso(s.t.now + 10_000 + 3500) });
+  s.board.add({ re: '7', createdAt: iso(T0), next: iso(s.t.now + 10_000 + 3500) });
   s.board.restart();
   s.relay.sched.flag = true;
   s.t.now += 10_000;
@@ -299,7 +299,7 @@ test('remakeTiming for one-offs and repeats', () => {
   assert.equal(r.skipped, 3);
   assert.equal(r.newNext, now - 2.5 * HOUR + 3 * HOUR);
   assert.equal(r.remaining, 5);
-  assert.deepEqual(r.args, ['--every', '3600s', '--at', iso(r.newNext), '--times', 5]);
+  assert.deepEqual(r.args, ['--every', '3600s', '--at', iso(r.newNext), '--times', '5']);
   assert.equal(rep({ next: iso(now + HOUR) }).skipped, 0);
   assert.deepEqual(rep({ times: null, until: iso(now + 9 * HOUR) }).args.slice(-2), ['--until', iso(now + 9 * HOUR)]);
   assert.deepEqual(rep({ times: 4, sent: 1 }), { none: 'ended' });
@@ -310,7 +310,7 @@ test('remakeTiming for one-offs and repeats', () => {
 test('a repeat is remade at its next time, counts skipped sends against --times, and the thread says so', async () => {
   const s = setup();
   await drive(s);
-  s.board.add({ re: '7', every: HOUR, times: 10, sent: 2, next: iso(s.t.now - 2.5 * HOUR) });
+  s.board.add({ re: '7', createdAt: iso(T0), every: HOUR, times: 10, sent: 2, next: iso(s.t.now - 2.5 * HOUR) });
   s.board.restart();
   s.relay.sched.flag = true;
   await drive(s, 1, 0);
@@ -322,7 +322,7 @@ test('a repeat is remade at its next time, counts skipped sends against --times,
 test('a repeat with nothing left is canceled, not remade, and the thread says so', async () => {
   const s = setup();
   await drive(s);
-  const old = s.board.add({ re: '7', every: HOUR, times: 4, sent: 1, text: SECRET, next: iso(s.t.now - 2.5 * HOUR) });
+  const old = s.board.add({ re: '7', createdAt: iso(T0), every: HOUR, times: 4, sent: 1, text: SECRET, next: iso(s.t.now - 2.5 * HOUR) });
   s.board.restart();
   s.relay.sched.flag = true;
   await drive(s, 2, 0);
