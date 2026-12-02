@@ -97,7 +97,9 @@ export function lostLine(rec, why, whenText) {
     case 'attachment':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and could not be made again with its attachment; schedule it again.`;
     case 'unconfigured':
-      return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but \`${profile}\` is no longer an agent in the relay's config, so it was not made again; schedule it again.`;
+      return validProfile(profile)
+        ? `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but \`${profile}\` is no longer an agent in the relay's config, so it was not made again; schedule it again.`
+        : `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but its profile is no longer an agent in the relay's config, so it was not made again; schedule it again.`;
     case 'failed':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but the board refused the new one; schedule it again.`;
     case 'channel':

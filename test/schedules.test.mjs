@@ -773,3 +773,10 @@ test('download folders left by an earlier run are swept once, old ones only', as
   assert.ok(fs.existsSync(fresh), 'a recent folder (maybe another relay\'s) stays');
   assert.ok(fs.existsSync(other), 'a folder with another name stays');
 });
+
+test('the unconfigured line never carries an invalid profile name', () => {
+  const rec = { id: 's4', by: { profile: 'bad`\nname' } };
+  const line = schedules.lostLine(rec, 'unconfigured', 'W');
+  assert.equal(line, 'Relay: schedule s4 (W) was lost when the board restarted and the relay canceled it to make it again, but its profile is no longer an agent in the relay\'s config, so it was not made again; schedule it again.');
+  assert.ok(!/[`\n]|bad/.test(line));
+});
