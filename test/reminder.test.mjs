@@ -479,3 +479,8 @@ test('a complete listing prunes repliedAt to the answered open cards; a failed o
   await tick(ok);
   assert.deepEqual(ok.relay.state.repliedAt, { 5: kept[5], 6: kept[6] });
 });
+
+test('an explicit timeZone of null loads and means the machine\'s zone', () => {
+  const s = setup({ reminders: { answeredCards: { enabled: true, at: '09:00', timeZone: null } } });
+  assert.deepEqual(s.cfg.reminders.answeredCards, { enabled: true, at: '09:00', timeZone: null });
+});

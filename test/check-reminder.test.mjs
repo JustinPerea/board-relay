@@ -39,6 +39,11 @@ test('check says the time, the zone and the next send', () => {
   assert.match(r.stdout, /^reminder 09:00 Europe\/Berlin, next \d{4}-\d\d-\d\d 09:00$/m);
 });
 
+test('check accepts a timeZone of null', () => {
+  const r = check({ ...berlin, timeZone: null }, sentToday());
+  assert.equal(r.status, 0, r.stderr);
+});
+
 test('check writes the zone by its own name', () => {
   const r = check({ ...berlin, timeZone: 'europe/berlin' }, sentToday());
   assert.match(r.stdout, /^reminder 09:00 Europe\/Berlin, next /m);

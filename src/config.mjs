@@ -187,8 +187,8 @@ export function normalize(raw, base = process.cwd()) {
     if (k === 'enabled' && typeof v !== 'boolean') fail('reminders.answeredCards.enabled must be true or false');
     if (k === 'at' && !(typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)))
       fail('reminders.answeredCards.at must be a time of day as HH:MM (24-hour)');
-    if (k === 'timeZone' && !canonicalZone(v)) fail('reminders.answeredCards.timeZone must be a time zone name such as Europe/Berlin');
-    reminders.answeredCards[k] = k === 'timeZone' ? canonicalZone(v) : v;
+    if (k === 'timeZone' && v !== null && !canonicalZone(v)) fail('reminders.answeredCards.timeZone must be a time zone name such as Europe/Berlin, or null for the machine\'s');
+    reminders.answeredCards[k] = k === 'timeZone' ? (v === null ? null : canonicalZone(v)) : v;
   }
 
   const owner = typeof raw.owner === 'string' && raw.owner.trim() ? raw.owner.trim() : 'the owner';
