@@ -31,55 +31,55 @@ status: all_fixed
 
 ## Fixed Issues
 
-### CR-01: A schedule with both `times` and `until` is remade without `until`
+### CR-01: A schedule with both `times` and `until` is remade without `until` and sends past its end
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** 961f9e6
 **Applied fix:** The review's "pass both flags" would be refused by the board, so the remake passes one stop: `--until` when the last of the remaining runs (`newNext + (remaining - 1) * every`) would fall after `until`, else `--times`. Unit tests cover both orders, the tie, and the review's 12:30 case. No e2e assertion is possible, because the board cannot produce a record with both. Status: fixed, requires human verification (logic).
 
-### CR-02: Nested channel schedule is canceled, then dropped
+### CR-02: A channel schedule in a nested channel is canceled, then dropped with only a log line
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** fdabe2b
 **Applied fix:** `CHANNEL_RE` is the board's own rule. A channel schedule with an unusable name is checked in `cancelPhase()` before any download or cancel, reported (new `channel` reason in `lostLine()` and `asksWhy()`), and left pending. Tests: `www/production` is remade; four bad names are never canceled.
 
-### CR-03: A cancel by anyone is taken as the relay's own
+### CR-03: A cancel by anyone is taken as the relay's own, so an owner-canceled schedule can be remade
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `test/phase1-coexist.test.mjs`, `test/e2e-restart.test.mjs`, `implementation-notes.md`
 **Commit:** 6683bb9
 **Applied fix:** The cancel runs with `--json`. The create follows only when the answer says `canceled` or the record's `canceled.by.profile` is the relay. Any other canceled record (live, replayed, or seen again in the create phase) ends the plan as `owner-canceled` with a log line and nothing posted. Both fake boards now return the real answer and record `canceled.by`; the e2e test asserts the real board names the relay. Status: fixed, requires human verification (logic).
 
-### WR-01: Plans that end after the cancel are only logged
+### WR-01: Plans that end after the cancel are only logged, and the schedule disappears
 
 **Files modified:** `src/schedules.mjs`, `src/vb.mjs`, `test/schedules.test.mjs`, `test/e2e-restart.test.mjs`, `implementation-notes.md`
 **Commit:** d992ea3
 **Applied fix:** `unconfigured`, `channel` and `failed` endings go through the report (new lines in `lostLine()` and `asksWhy()`), as `ended` and `attachment` already did. Counters are separate (`createTries`, `reportTries`). Deviation from the review's fix: a deleted thread's read fails with `message_not_found`, so counting only successful reads would never find a deleted thread. `readThread()` now returns `gone: true` for that answer; other failed reads are retried without limit and are never counted as gone. An e2e test pins `gone` against the real board.
 
-### WR-02: Remade attachments are renamed, and two can collide
+### WR-02: Remade attachments are renamed, and two files can collide
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** 85df3e4
 **Applied fix:** Each download goes in its own numbered folder and keeps its basename.
 
-### WR-03: Downloaded copies left in the temp folder
+### WR-03: Downloaded attachment copies are left in the temp folder on several paths
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** b8fa9a6
 **Applied fix:** `advance()` drops a plan's files whenever it reaches `done`; the first check of a process removes `br-sched-*` folders over a day old. Tests cover three endings and the sweep.
 
-### WR-04: The remake checks the profile name only
+### WR-04: The remake checks the profile name only, not the principal that made the schedule
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `docs/reference.md`, `implementation-notes.md`
 **Commit:** bc49750
 **Applied fix:** `probe()` keeps the relay's `principal` from `whoami`. A record whose `by.principal` differs is reported as `principal` and not remade. **Finding:** the measured fields carry little on a local board: all profiles share one principal, and no stored `can` is shown, so the check never fires on `vb serve`. When either side shows no principal, there is nothing to compare and the remake goes ahead as before. The check protects boards where profiles come from different principals.
 
-### WR-05: The asks-channel report reads as an undelivered ping
+### WR-05: The asks-channel report reaches the fallback as a "ping was not delivered" message
 
 **Files modified:** `src/relay.mjs`, `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** 56d96db
 **Applied fix:** New `Relay.tellFallbackNotice()` sends `asksNotice()` (the relay could not remake schedule X after a board restart, why, and "tell the owner it is gone") to a claude-session or command fallback whose wake is enabled, through `serial()`. A `Read:` line appears only for a thread id. It calls the adapters directly like `tellFallback()` does (not `attempt()`, which builds a ping from items). Schedule text is never quoted.
 
-### IN-01: An explicit `"timeZone": null` is refused
+### IN-01: An explicit `"timeZone": null` is refused, though null is the default
 
 **Files modified:** `src/config.mjs`, `test/reminder.test.mjs`, `test/check-reminder.test.mjs`, `docs/reference.md`, `implementation-notes.md`
 **Commits:** a09ca9d, 86a2172 (docs)
@@ -91,7 +91,7 @@ status: all_fixed
 **Commit:** 93df515
 **Applied fix:** One card keeps its concrete commands; several cards get one `<card>` template with "do this for each card".
 
-### IN-05: `onSent()` reads the id only from `message.schedule`
+### IN-05: `onSent()` reads the schedule id only from `message.schedule`
 
 **Files modified:** `src/schedules.mjs`, `test/schedules.test.mjs`, `implementation-notes.md`
 **Commit:** 458de43
