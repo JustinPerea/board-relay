@@ -150,6 +150,18 @@ test('pingText with no reminder item is unchanged', () => {
   assert.ok(pingText('lead', [person, item], 'now', cfg).startsWith(`${alone}\n\n`));
 });
 
+test('with several cards the close command is a template, not the first card', () => {
+  const { cfg } = setup();
+  const items = ['9', '12', '15'].map((thread) => ({ kind: 'reminder', thread, post: null, what: 'answered, not closed', asker: 'lead' }));
+  const text = pingText('lead', items, 'now', cfg);
+  assert.match(text, /^ {2}card #9$/m);
+  assert.match(text, /^ {2}card #15$/m);
+  assert.match(text, /for each card, with its number in place of <card>:\n {2}agent-board --as lead tasks claim <card> && agent-board --as lead tasks complete <card> "<result>"\nTo ask again instead, use ask --replace <card>\.$/);
+  assert.doesNotMatch(text, /tasks claim 9|replace 9/);
+  const one = pingText('lead', items.slice(0, 1), 'now', cfg);
+  assert.match(one, /tasks claim 9 && agent-board --as lead tasks complete 9 "<result>"\nTo ask again instead, use ask --replace 9\.$/);
+});
+
 test('a reminder item is never rendered as the owner\'s word', () => {
   const { cfg } = setup();
   const text = pingText('lead', [{ kind: 'reminder', thread: '9', post: null, what: 'answered, not closed', asker: 'lead' }], 'now', cfg);

@@ -108,9 +108,14 @@ function reminderText(agent, items, at, cfg) {
     ...lines,
     'Read each before acting:',
     reads(agent, cards, cfg),
-    'When a card\'s question is settled, close its task:',
-    `  ${run} tasks claim ${cards[0]} && ${run} tasks complete ${cards[0]} "<result>"`,
-    `To ask again instead, use ask --replace ${cards[0]}.`,
+    ...(cards.length === 1
+      ? ['When the card\'s question is settled, close its task:',
+        `  ${run} tasks claim ${cards[0]} && ${run} tasks complete ${cards[0]} "<result>"`,
+        `To ask again instead, use ask --replace ${cards[0]}.`]
+      // several cards: a template, so the first card does not read as the only one to close
+      : ['When a card\'s question is settled, close its task. Do this for each card, with its number in place of <card>:',
+        `  ${run} tasks claim <card> && ${run} tasks complete <card> "<result>"`,
+        'To ask again instead, use ask --replace <card>.']),
   ].join('\n');
 }
 

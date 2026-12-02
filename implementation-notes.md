@@ -222,6 +222,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **The asks-channel report has its own sender (WR-05).** `Relay.tellFallbackNotice()` sends `asksNotice()` to the fallback (claude-session or command wake, only when enabled) through `serial()`, with the same automated-notice frame as `tellFallback()` but no "ping was not delivered" and a `Read:` line only for a thread id. It calls the adapters directly as `tellFallback()` does; `attempt()` was not used because it builds a ping from items.
 
+- **The reminder's close command (IN-03).** With one card the ping gives its concrete commands; with several it gives one template with `<card>` and says to do it for each card, so the first card no longer reads as the only one to close.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.
