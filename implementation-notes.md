@@ -195,7 +195,7 @@ Both were in the left-out table above until this change. They live in `src/sched
 - **Attachments** are downloaded before the cancel, kept in a private temp folder until the create, and attached again. If a download fails, the schedule is left alone and reported.
 - **Thread lines** go in the schedule's thread. A remade channel schedule is only logged, a reported one gets a line in its channel, and nothing is posted in the asks channel (the fallback agent is told).
 - **A cancel clears `next`** on the board, so the plan saves it before the cancel. Text, labels and the repeat rule survive and are read again from the canceled record. Schedule text is never put in state, notes, thread lines or argv; it goes to `vb` on stdin.
-- **Limits on retries.** A failed `whoami` or an unfinished plan waits 3 s. An unreadable thread is tried 3 times, and a refused create 5 times.
+- **Limits on retries.** A failed `whoami` or an unfinished plan waits 3 s. A refused create is tried 5 times, and a report 3 times. An unreadable thread is tried until the board answers.
 - **Two identical schedules** can't claim one replacement: the search for an existing copy leaves out ids another plan already made.
 - **Found at the merge:** the new board's start is known only to the second, so a schedule made in the same second as a restart is not remade. The restart test now waits for the relay's baseline and keeps the restart a second clear.
 - **The upstream issue is drafted, not filed.** Filing it is the owner's call.
@@ -210,6 +210,9 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 - **The board's channel rule, checked before the cancel (CR-02).** `CHANNEL_RE` is now the board's own `ChannelPath` (lowercase segments joined by `/`, so `www/production` passes). A channel schedule with a name the relay can't use is reported and left pending; it is never canceled first.
 
 - **Whose cancel it was (CR-03).** Measured: `vb schedule cancel <id> --json` answers `outcome: "canceled"` for a pending schedule and `"unchanged"` for a canceled or a done one (exit 0 both times), and a canceled record's `canceled.by` holds `{actor, principal, profile}` of whoever canceled it (`canceled.reason` is `canceled`, `thread_deleted`, `dropped` or `revoked`). The relay goes on to the create only when its own cancel answered `canceled` or the record names the relay as the canceler. Any other canceled record, live or on a replay, ends the plan as `owner-canceled` with a log line and nothing posted.
+
+- **Endings after the cancel are told (WR-01).** An agent gone from the config, an unusable channel and five refused creates now go through the same report as the other lost schedules, with a line each in `lostLine()` and `asksWhy()`. The three counters are `plan.createTries` and `plan.reportTries` (the thread read no longer has one).
+- **A deleted thread is told by the board, not guessed (WR-01).** A read of a deleted message fails with exit 1 and `reason: message_not_found` on stderr, so the review's "count only a successful read that lacks the root" would never have found a deleted thread. `readThread()` now returns `gone: true` for that answer, and the schedules module treats only that, or a successful read without the root, as gone. Any other failed read is tried again without limit, every 3 s.
 
 ### Reminder
 

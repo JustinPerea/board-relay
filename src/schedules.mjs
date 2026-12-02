@@ -95,6 +95,10 @@ export function lostLine(rec, why, whenText) {
         : `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: its profile is not an agent in the relay's config.`;
     case 'attachment':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and could not be made again with its attachment; schedule it again.`;
+    case 'unconfigured':
+      return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but \`${profile}\` is no longer an agent in the relay's config, so it was not made again; schedule it again.`;
+    case 'failed':
+      return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and the relay canceled it to make it again, but the board refused the new one; schedule it again.`;
     case 'channel':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: its channel name is not one the relay can use; schedule it again.`;
     default:
@@ -112,6 +116,8 @@ export function asksWhy(rec, why, whenText, cfg) {
     unknown: validProfile(profile) ? `\`${profile}\` is not an agent in the relay's config` : 'its profile is not an agent in the relay\'s config',
     attachment: 'its attachment could not be downloaded again',
     channel: 'its channel name is not one the relay can use',
+    unconfigured: validProfile(profile) ? `\`${profile}\` is no longer an agent in the relay's config` : 'its profile is no longer an agent in the relay\'s config',
+    failed: 'the board refused the new schedule',
     ended: 'its remaining sends fell while the board was down',
   }[why];
   return `schedule ${rec.id} (${whenText}) by ${whom} in \`${cfg.asks}\` was lost when the board restarted and was not made again (${reason}); `
@@ -293,9 +299,10 @@ async function cancelPhase(relay, id, plan) {
     return reportStep(relay, id, plan);
   }
   if (rec.re != null) {
+    // Gone means the board said so: a read that succeeded without the root, or answered message_not_found. A read
+    // that failed for any other reason (the board is flapping after its restart) is tried again, never counted.
     const t = await relay.board.readThread(rec.re);
-    const missing = t.ok ? !t.messages?.[String(rec.re)] : (plan.tries = (plan.tries ?? 0) + 1) >= 3;
-    if (missing) {
+    if (t.gone || (t.ok && !t.messages?.[String(rec.re)])) {
       relay.note(`schedule ${id} not remade: its thread #${rec.re} is gone`);
       plan.keep = true;
       finish(relay, plan, 'gone');
@@ -351,6 +358,14 @@ function dropFiles(relay, id) {
   delete held[id];
 }
 
+/** The plan ends after the original was canceled, so the schedule is gone: say so as the other lost ones are told. */
+function endsReported(relay, id, plan, why) {
+  dropFiles(relay, id);
+  plan.kind = 'report'; plan.why = why; plan.phase = 'report';
+  relay.save();
+  return reportStep(relay, id, plan);
+}
+
 async function createPhase(relay, id, plan) {
   const old = await readOne(relay, id);
   if (old === undefined) return false;
@@ -361,21 +376,14 @@ async function createPhase(relay, id, plan) {
   const profile = old.by?.profile;
   if (!validProfile(profile) || !relay.cfg.agents[profile.toLowerCase()]) {
     relay.note(`schedule ${id} not remade: its profile is no longer an agent in the config`);
-    finish(relay, plan, 'unconfigured');
-    return true;
+    return endsReported(relay, id, plan, 'unconfigured');
   }
   const rec = { ...old, next: plan.next ?? old.next };
   const timing = remakeTiming(rec, relay.clock());
-  if (timing.none) {
-    dropFiles(relay, id);
-    plan.kind = 'report'; plan.why = 'ended'; plan.phase = 'report';
-    relay.save();
-    return reportStep(relay, id, plan);
-  }
+  if (timing.none) return endsReported(relay, id, plan, 'ended');
   if (old.re == null && !CHANNEL_RE.test(String(old.channel))) {
     relay.note(`schedule ${id} not remade: its channel name is not usable`);
-    finish(relay, plan, 'unusable');
-    return true;
+    return endsReported(relay, id, plan, 'channel');
   }
   const rows = json(await relay.board.run(['schedules', ...(old.re != null ? [String(old.re)] : ['--channel', old.channel]), '--all', '--json']));
   if (!rows || !Array.isArray(rows.schedules)) return false;
@@ -387,11 +395,7 @@ async function createPhase(relay, id, plan) {
   let newId = twin?.id;
   if (!newId) {
     const files = await attachmentsOf(relay, old);
-    if (files === false) {
-      plan.kind = 'report'; plan.why = 'attachment'; plan.phase = 'report';
-      relay.save();
-      return reportStep(relay, id, plan);
-    }
+    if (files === false) return endsReported(relay, id, plan, 'attachment');
     const labels = Object.entries(old.labels ?? {})
       .filter(([k, v]) => LABEL_KEY_RE.test(k) && !/[\r\n]/.test(String(v)))
       .flatMap(([k, v]) => ['--label', `${k}=${v}`]);
@@ -400,12 +404,10 @@ async function createPhase(relay, id, plan) {
     const made = json(await relay.board.run(args, { as: old.by.profile, input: old.text }));
     newId = made?.schedule?.id;
     if (!SID_RE.test(String(newId))) {
-      plan.tries = (plan.tries ?? 0) + 1;
-      if (plan.tries < 5) return false;
-      relay.note(`schedule ${id} not remade: the board refused ${plan.tries} times`);
-      dropFiles(relay, id);
-      finish(relay, plan, 'failed');
-      return true;
+      plan.createTries = (plan.createTries ?? 0) + 1;
+      if (plan.createTries < 5) return false;
+      relay.note(`schedule ${id} not remade: the board refused ${plan.createTries} times`);
+      return endsReported(relay, id, plan, 'failed');
     }
   }
   dropFiles(relay, id);
@@ -442,8 +444,8 @@ async function reportStep(relay, id, plan) {
   if (rec === null) { finish(relay, plan, 'missing'); return true; }
   const whenText = whenOf(Date.parse(rec.next ?? plan.next));
   if (!(await tell(relay, rec, plan.why, whenText))) {
-    plan.tries = (plan.tries ?? 0) + 1;
-    if (plan.tries < 3) return false;
+    plan.reportTries = (plan.reportTries ?? 0) + 1;
+    if (plan.reportTries < 3) return false;
     relay.note(`schedule ${id} could not be reported; giving up`);
   }
   plan.keep = rec.state === 'pending';

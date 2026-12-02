@@ -136,6 +136,17 @@ test('a not-yet-due agent schedule survives a real board restart, under its own 
   assert.ok(drift < 10000, `expiresAt minus the lifetime is ${drift} ms from the ready line`);
 });
 
+test('readThread says gone only when the board answers that the message does not exist', async () => {
+  const missing = await relay.board.readThread('99999');
+  assert.equal(missing.ok, false);
+  assert.equal(missing.gone, true);
+  const root = JSON.parse((await person(['post', 'general', '--file', '-', '--json'], 'a root for readThread')).stdout).message.id;
+  const found = await relay.board.readThread(root);
+  assert.equal(found.ok, true);
+  assert.equal(found.gone, undefined);
+  assert.ok(found.messages[String(root)]);
+});
+
 /** Every message object in a `vb read --json` document. */
 const messagesIn = (doc) => {
   const out = [];

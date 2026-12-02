@@ -63,12 +63,20 @@ export function runVb(args, { url, as, input, timeoutMs = 60000, env } = {}) {
 export function relayBoard(cfg) {
   const run = (args, opts = {}) => runVb(args, { url: cfg.board, as: opts.as ?? cfg.relay, ...opts });
 
-  /** {messages: {id: message}, ok}. ok is false when the board could not be read, so an empty thread and a
-   *  failed read are told apart. */
+  /** {messages: {id: message}, ok, gone?}. ok is false when the board could not be read, so an empty thread and a
+   *  failed read are told apart. `gone` is set when the board itself answered that the message does not exist
+   *  (`message_not_found`), which is the only failed read that says the thread is deleted. */
   async function readThread(rootId) {
     const r = await run(['read', String(rootId), '--json']);
     const messages = {};
-    if (r.code !== 0) return { messages, ok: false };
+    if (r.code !== 0) {
+      let reason = null;
+      // vb prints an error document on stderr (stdout when it is run without --json)
+      for (const text of [r.stderr, r.stdout]) {
+        try { reason ??= JSON.parse(text)?.reason ?? null; } catch { /* not JSON: a failure of another kind */ }
+      }
+      return reason === 'message_not_found' ? { messages, ok: false, gone: true } : { messages, ok: false };
+    }
     const walk = (o) => {
       if (Array.isArray(o)) o.forEach(walk);
       else if (o && typeof o === 'object') {

@@ -646,3 +646,72 @@ test('the relay asks the board for a JSON answer when it cancels, and its own ca
   assert.equal(creates(s).length, 1);
   assert.equal(s.board.table.find((r) => r.id === old.id).canceled.by.profile, 'relay');
 });
+
+test('endings after the cancel tell the thread: an agent gone from the config, and a board that refuses the create', async () => {
+  const s = setup();
+  await drive(s);
+  const old = s.board.add({ re: '7', by: { profile: 'ghost' }, next: null, state: 'canceled', text: SECRET, canceled: { by: { profile: 'relay' }, reason: 'canceled' } });
+  s.relay.state.schedules.plans[old.id] = { kind: 'remake', phase: 'create', at: T0, instance: 'x', next: iso(s.t.now + DAY) };
+  await drive(s, 2);
+  assert.equal(creates(s).length, 0);
+  assert.equal(s.board.replies.length, 1);
+  assert.match(s.board.replies[0].text, /^Relay: schedule s1 \(.*\) was lost when the board restarted and the relay canceled it to make it again, but `ghost` is no longer an agent in the relay's config, so it was not made again; schedule it again\.$/);
+  assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'reported');
+
+  const f = setup();
+  const o2 = f.board.add({ re: '7' });
+  f.board.failCreate = 99;
+  await restarted(f);
+  await drive(f, 8);
+  assert.equal(creates(f).length, 5);
+  assert.equal(f.relay.state.schedules.plans[o2.id].createTries, 5);
+  assert.equal(f.board.replies.length, 1);
+  assert.match(f.board.replies[0].text, /but the board refused the new one; schedule it again\.$/);
+  noSecret(f);
+  noSecret(s);
+});
+
+test('the three tries are counted apart: create failures do not use up the report', async () => {
+  const s = setup();
+  const o = s.board.add({ re: '7' });
+  s.board.failCreate = 99;
+  let fails = 2; // the first two reports are refused
+  const reply = s.board.reply;
+  s.board.reply = async (t, x) => (fails-- > 0 ? { code: 1, stdout: '', stderr: 'down' } : reply(t, x));
+  await restarted(s);
+  await drive(s, 12);
+  const plan = s.relay.state.schedules.plans[o.id];
+  assert.equal(plan.createTries, 5);
+  assert.equal(plan.reportTries, 2);
+  assert.equal(s.board.replies.length, 1, 'reported on the third try, not given up on the first');
+});
+
+test('thread reads that fail are tried again and never count as gone; only the board saying so does', async () => {
+  const s = setup();
+  const old = s.board.add({ re: '7' });
+  const read = s.board.readThread;
+  let bad = 6;
+  s.board.readThread = async (id) => (bad-- > 0 ? { messages: {}, ok: false } : read(id));
+  await restarted(s);
+  await drive(s, 10);
+  assert.equal(cancels(s).length, 1);
+  assert.equal(creates(s).length, 1);
+  assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'remade');
+
+  const g = setup();
+  const o2 = g.board.add({ re: '7' });
+  g.board.readThread = async () => ({ messages: {}, ok: false, gone: true });
+  await restarted(g);
+  await drive(g, 2);
+  assert.equal(cancels(g).length, 0);
+  assert.equal(g.relay.state.schedules.plans[o2.id].outcome, 'gone');
+});
+
+test('lostLine and asksWhy for the endings after a cancel', () => {
+  const rec = { id: 's4', by: { profile: 'bob' }, text: SECRET };
+  assert.equal(schedules.lostLine(rec, 'failed', 'W'), 'Relay: schedule s4 (W) was lost when the board restarted and the relay canceled it to make it again, but the board refused the new one; schedule it again.');
+  assert.ok(schedules.lostLine(rec, 'unconfigured', 'W').includes('`bob` is no longer an agent'));
+  const cfg = { asks: 'decisions', owner: 'Ada' };
+  assert.match(schedules.asksWhy(rec, 'failed', 'W', cfg), /\(the board refused the new schedule\)/);
+  assert.match(schedules.asksWhy(rec, 'unconfigured', 'W', cfg), /\(`bob` is no longer an agent in the relay's config\)/);
+});
