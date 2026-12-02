@@ -43,7 +43,7 @@ function fakeBoard() {
     runs: [], replies: [], expiresAt: expiryOf(NINE - MINUTE), tasks: [card(5, 'lead'), card(7, 'hook')],
     table: [{ id: 's1', channel: 'general', re: null, text: 'check the build', labels: {}, noSync: false, attachments: [],
       first: iso(NINE + HOUR), every: null, until: null, times: null, sent: 0, next: iso(NINE + HOUR), state: 'pending',
-      by: { profile: 'lead' }, createdAt: iso(NINE - 2 * HOUR) }],
+      by: { profile: 'lead', principal: 'local:user:me' }, createdAt: iso(NINE - 2 * HOUR) }],
   };
   const ok = (o) => ({ code: 0, stdout: JSON.stringify(o), stderr: '' });
   const flag = (args, name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
@@ -51,7 +51,7 @@ function fakeBoard() {
   b.run = async (args, opts = {}) => {
     b.runs.push({ args, opts });
     const [a0, a1] = args;
-    if (a0 === 'whoami') return ok({ source: 'vb serve', expiresAt: b.expiresAt });
+    if (a0 === 'whoami') return ok({ source: 'vb serve', expiresAt: b.expiresAt, principal: 'local:user:me' });
     if (a0 === 'tasks') return ok({ tasks: flag(args, '--after') ? [] : b.tasks, cursor: b.tasks.at(-1).message.id });
     if (a0 === 'schedules') {
       if (/^s\d+$/.test(a1)) return ok({ schedules: b.table.filter((r) => r.id === a1) });
@@ -69,7 +69,7 @@ function fakeBoard() {
       const next = flag(args, '--at');
       const rec = { id: `s${b.table.length + 1}`, channel: a1, re: null, text: opts.input, labels: {}, noSync: false,
         attachments: [], first: next, every: null, until: null, times: null, sent: 0, next, state: 'pending',
-        by: { profile: opts.as ?? null }, createdAt: iso(NINE) };
+        by: { profile: opts.as ?? null, principal: 'local:user:me' }, createdAt: iso(NINE) };
       b.table.push(rec);
       return ok({ schedule: rec, outcome: 'scheduled' });
     }

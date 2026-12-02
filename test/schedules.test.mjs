@@ -8,6 +8,7 @@ import { Relay } from '../src/relay.mjs';
 import { normalize } from '../src/config.mjs';
 import * as schedules from '../src/schedules.mjs';
 import { when } from '../src/ping.mjs';
+import { messageNotFound } from '../src/vb.mjs';
 
 const dirs = [];
 const tmp = () => {
@@ -34,7 +35,7 @@ function fakeBoard(t) {
     b.seq += 1;
     const r = { id: `s${b.seq}`, channel: 'general', re: null, text: 'x', labels: {}, noSync: false, attachments: [],
       first: null, every: null, until: null, times: null, sent: 0, next: new Date(t.now + DAY).toISOString(), state: 'pending',
-      by: { profile: 'scribe' }, createdAt: new Date(t.now).toISOString(), ...rec };
+      createdAt: new Date(t.now).toISOString(), ...rec, by: { principal: b.principal, ...(rec.by ?? { profile: 'scribe' }) } };
     b.table.push(r);
     return r;
   };
@@ -75,7 +76,7 @@ function fakeBoard(t) {
         labels: Object.fromEntries(flags(args, '--label').map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)])),
         noSync: args.includes('--no-sync'), next, first: next, every: every ? Number.parseInt(every, 10) * 1000 : null,
         times: flag(args, '--times') ? Number(flag(args, '--times')) : null, until: flag(args, '--until') ?? null,
-        by: { profile: opts.as ?? null }, attachments: flags(args, '--attach').map((p, i) => ({ id: `n${i}`, name: path.basename(p) })),
+        by: { principal: b.principal, profile: opts.as ?? null }, attachments: flags(args, '--attach').map((p, i) => ({ id: `n${i}`, name: path.basename(p) })),
       });
       return ok({ schedule: rec, outcome: 'scheduled' });
     }
@@ -698,6 +699,8 @@ test('thread reads that fail are tried again and never count as gone; only the b
   assert.equal(cancels(s).length, 1);
   assert.equal(creates(s).length, 1);
   assert.equal(s.relay.state.schedules.plans[old.id].outcome, 'remade');
+  assert.equal(s.notes.filter((n) => n === `schedule ${old.id}: could not read its thread #7 yet; trying again`).length, 1,
+    'a failing read is logged once, not on every try');
 
   const g = setup();
   const o2 = g.board.add({ re: '7' });
@@ -786,13 +789,15 @@ test('a schedule made by another principal under an agent profile is reported, n
   const s = setup();
   s.board.add({ re: '7', by: { profile: 'scribe', principal: 'local:user:other' }, text: SECRET });
   const mine = s.board.add({ re: '7', by: { profile: 'scribe', principal: 'local:user:me' } });
-  const bare = s.board.add({ re: '7', by: { profile: 'scribe' } }); // no principal shown: nothing to compare
+  const bare = s.board.add({ re: '7', by: { profile: 'scribe', principal: undefined } }); // no principal shown
   await restarted(s);
   await drive(s, 3);
-  assert.deepEqual(cancels(s).map((r) => r.args[2]).sort(), [mine.id, bare.id].sort());
-  assert.equal(creates(s).length, 2);
+  assert.deepEqual(cancels(s).map((r) => r.args[2]), [mine.id], 'only the one the relay can prove is its own is canceled');
+  assert.equal(creates(s).length, 1);
   assert.equal(s.board.table[0].state, 'pending');
+  assert.equal(s.board.table.find((r) => r.id === bare.id).state, 'pending');
   assert.equal(s.relay.state.schedules.plans.s1.why, 'principal');
+  assert.equal(s.relay.state.schedules.plans[bare.id].why, 'principal', 'no principal to compare: reported, not remade');
   assert.match(s.board.replies.find((r) => /schedule s1 /.test(r.text)).text, /different principal than the relay's/);
   noSecret(s);
 });
@@ -827,4 +832,14 @@ test('onSent reads the schedule id from the payload as routeSchedule does', asyn
   await schedules.onSent(s.relay, ev);
   assert.equal(s.relay.state.schedules.plans[old.id].lateNoted, true);
   assert.equal(s.board.replies.filter((r) => r.text.includes('sent late')).length, 1);
+});
+
+test('messageNotFound: the board\'s reason code, as JSON on either stream or as plain text; nothing else', () => {
+  const nf = JSON.stringify({ error: 'not found', reason: 'message_not_found' });
+  assert.equal(messageNotFound({ code: 1, stderr: nf, stdout: '' }), true);
+  assert.equal(messageNotFound({ code: 1, stderr: '', stdout: nf }), true);
+  assert.equal(messageNotFound({ code: 1, stderr: 'error: message_not_found (99999)', stdout: '' }), true);
+  assert.equal(messageNotFound({ code: 1, stderr: JSON.stringify({ reason: 'unauthorized' }), stdout: '' }), false);
+  assert.equal(messageNotFound({ code: 1, stderr: 'ECONNREFUSED 127.0.0.1:4100', stdout: '' }), false);
+  assert.equal(messageNotFound({ code: -1, stderr: 'a message_not_foundish word', stdout: '' }), false);
 });

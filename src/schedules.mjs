@@ -245,8 +245,10 @@ async function reconcile(relay, expiresAt) {
     const person = profile == null || profile === '';
     const agent = validProfile(profile) && relay.cfg.agents[profile.toLowerCase()];
     // A remade schedule is the relay's own write, under the relay's access. The record keeps its maker's principal
-    // (`by.principal`; the board does not show a stored `can`), so one made by another principal is reported.
-    const foreign = typeof rec.by?.principal === 'string' && s.principal !== null && rec.by.principal !== s.principal;
+    // (`by.principal`; the board does not show a stored `can`), so only a schedule whose principal is the relay's own
+    // is remade. When either side shows no principal there is nothing to prove that, so it is reported (fail closed).
+    const foreign = typeof rec.by?.principal !== 'string' || !rec.by.principal || s.principal === null
+      || rec.by.principal !== s.principal;
     st.plans[rec.id] = person ? { kind: 'report', why: 'person', phase: 'report', at: now, instance: expiresAt }
       : !agent ? { kind: 'report', why: 'unknown', phase: 'report', at: now, instance: expiresAt }
         : foreign ? { kind: 'report', why: 'principal', phase: 'report', at: now, instance: expiresAt }
@@ -345,7 +347,11 @@ async function cancelPhase(relay, id, plan) {
       finish(relay, plan, 'gone');
       return true;
     }
-    if (!t.ok) return false;
+    if (!t.ok) {
+      // retried every RETRY_MS until the board answers; say so once, so a read that never succeeds is not silent
+      if (!plan.readFailed) { plan.readFailed = true; relay.note(`schedule ${id}: could not read its thread #${rec.re} yet; trying again`); relay.save(); }
+      return false;
+    }
   }
   const files = await attachmentsOf(relay, rec);
   if (files === false) { // could not be fetched again: the schedule is left alone and reported
