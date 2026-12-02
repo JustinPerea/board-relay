@@ -169,3 +169,300 @@ test('a board outage lists at most once a minute and notes the failure once', as
   assert.equal(s.claude.calls.length, 1);
   assert.equal(s.notes.filter((n) => n.includes('answered cards listed again')).length, 1);
 });
+
+// ---------------------------------------------------------------- tools and the fallback
+
+const withTools = () => ({
+  ...agents(),
+  hook: { tool: true, wake: { type: 'webhook', url: 'https://example.com/h' } },
+  codex: { tool: true, wake: { type: 'resume', argv: ['x', '{session}'], sessionEnv: 'X', sessionPattern: '^[a-z]+$', cwd: '.' } },
+  runner: { tool: true, wake: { type: 'command', argv: ['node', 'x.mjs'] } },
+});
+const toolCards = () => [card(7, 'hook'), card(8, 'codex'), card(9, 'runner')];
+
+test('a tool\'s answered card goes into the fallback\'s reminder, and the tool is not woken', async () => {
+  const s = setup({ agents: withTools(), fallback: 'lead' });
+  s.board.tasks = [card(5, 'lead'), ...toolCards()];
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+  assert.equal(s.claude.calls[0].agent, 'lead');
+  const text = s.claude.calls[0].rest[0];
+  assert.match(text, /^ {2}card #5$/m);
+  assert.match(text, /^ {2}card #7 \(asked by `hook`\)$/m);
+  assert.match(text, /^ {2}card #8 \(asked by `codex`\)$/m);
+  assert.match(text, /^ {2}card #9 \(asked by `runner`\)$/m);
+  assert.deepEqual([s.webhook.calls.length, s.resume.calls.length, s.command.calls.length], [0, 0, 0]);
+});
+
+test('with no fallback a tool\'s cards are skipped and noted', async () => {
+  const s = setup({ agents: withTools() });
+  s.board.tasks = toolCards();
+  await tick(s);
+  assert.deepEqual([s.claude.calls.length, s.webhook.calls.length, s.resume.calls.length, s.command.calls.length], [0, 0, 0, 0]);
+  for (const a of ['hook', 'codex', 'runner'])
+    assert.ok(s.notes.includes(`reminder skipped agent=${a}: tools are not woken on a timer`), s.notes.join('\n'));
+  assert.equal(s.relay.state.reminders.day, '2026-12-03');
+});
+
+test('an agent that is not a tool is reminded through a resume or webhook wake', async () => {
+  const s = setup({ agents: {
+    res: { wake: { type: 'resume', argv: ['x', '{session}'], sessionEnv: 'X', sessionPattern: '^[a-z]+$', cwd: '.' } },
+    web: { wake: { type: 'webhook', url: 'https://example.com/h' } },
+  } });
+  s.board.tasks = [card(5, 'res'), card(6, 'web')];
+  await tick(s);
+  assert.deepEqual(s.resume.calls.map((c) => c.agent), ['res']);
+  assert.deepEqual(s.webhook.calls.map((c) => c.agent), ['web']);
+});
+
+test('an agent with no wake, or a turned-off wake, is skipped with a note and not passed to the fallback', async () => {
+  const s = setup({ fallback: 'lead', agents: {
+    ...agents(),
+    quiet: {},
+    off: { wake: { type: 'command', argv: ['node', 'x.mjs'], enabled: false } },
+  } });
+  s.board.tasks = [card(5, 'quiet'), card(6, 'off')];
+  await tick(s);
+  assert.deepEqual([s.claude.calls.length, s.command.calls.length], [0, 0]);
+  for (const a of ['quiet', 'off']) assert.ok(s.notes.includes(`reminder skipped agent=${a}: its wake is off`), s.notes.join('\n'));
+});
+
+test('a card whose from= names no configured agent reminds nobody', async () => {
+  const s = setup({ fallback: 'lead' });
+  s.board.tasks = [card(5, 'lead', { from: 'ghost' }), card(6, 'lead', { from: 'constructor' })];
+  await tick(s);
+  assert.equal(s.claude.calls.length, 0);
+});
+
+// ---------------------------------------------------------------- age, order, nothing to do
+
+test('only a card answered more than an hour before the check counts, and a newer one waits for the next day', async () => {
+  const s = setup();
+  s.board.tasks = [
+    card(5, 'lead', { answeredAt: NINE - 61 * MINUTE }),
+    card(6, 'lead', { answeredAt: NINE - 60 * MINUTE }),
+    card(7, 'lead', { answeredAt: NINE - 10 * MINUTE }),
+  ];
+  await tick(s);
+  assert.match(s.claude.calls[0].rest[0], /card #5/);
+  assert.doesNotMatch(s.claude.calls[0].rest[0], /card #[67]/);
+  s.t.now += 2 * HOUR;
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+});
+
+test('the time the relay saw the reply decides a card\'s age over the board\'s last reply', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead', { answeredAt: NINE - 5 * MINUTE })];
+  s.relay.state.repliedAt['5'] = NINE - 2 * HOUR; // the agent replied after the person did
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+});
+
+test('cards are listed in ascending numeric order, across pages of the listing', async () => {
+  const s = setup();
+  s.board.pageSize = 1;
+  s.board.tasks = [card(12, 'lead'), card(3, 'lead'), card(40, 'lead')];
+  await tick(s);
+  assert.deepEqual(s.claude.calls[0].rest[0].match(/^ {2}card #\d+/gm), ['  card #3', '  card #12', '  card #40']);
+});
+
+test('no answered open cards: no ping, and the day is done', async () => {
+  const s = setup();
+  await tick(s);
+  s.t.now += 5 * MINUTE;
+  s.board.tasks = [card(5, 'lead')];
+  await tick(s);
+  assert.equal(s.claude.calls.length, 0);
+  assert.equal(s.board.calls.length, 1);
+  assert.equal(s.relay.state.reminders.day, '2026-12-03');
+});
+
+// ---------------------------------------------------------------- once a day
+
+/** A second relay over the same state folder, as after a restart. */
+function restart(s, now) {
+  const next = setup({ dir: s.dir, now });
+  next.board.tasks = s.board.tasks;
+  next.relay.load();
+  return next;
+}
+
+test('a relay restart sends nothing more the same day, and one the next day', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  await tick(s);
+  const same = restart(s, NINE + HOUR);
+  await tick(same);
+  assert.equal(same.claude.calls.length, 0);
+  same.t.now = NINE + 24 * HOUR;
+  await tick(same);
+  assert.equal(same.claude.calls.length, 1);
+});
+
+test('the day is saved before the reminder is delivered', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  let saved;
+  s.claude.deliver = async () => { saved = JSON.parse(fs.readFileSync(s.relay.statePath, 'utf8')).reminders; return { ok: true }; };
+  await tick(s);
+  assert.equal(saved.day, '2026-12-03');
+  assert.equal(saved.sent.lead, '2026-12-03');
+});
+
+test('a relay that was down at the time sends later that day, and never for a day already past', async () => {
+  const s = setup({ now: NINE + 5 * HOUR });
+  s.board.tasks = [card(5, 'lead')];
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+  const later = restart(s, NINE + 48 * HOUR - HOUR); // two days on, 08:00: the day in between is gone
+  await tick(later);
+  assert.equal(later.claude.calls.length, 0);
+  later.t.now += HOUR;
+  await tick(later);
+  assert.equal(later.claude.calls.length, 1);
+});
+
+for (const [name, from, to, sentAt] of [
+  ['skipped', '2026-03-28T23:00:00Z', '2026-03-29T04:00:00Z', '2026-03-29T01:00:00.000Z'],
+  ['repeated', '2026-10-24T22:00:00Z', '2026-10-25T04:00:00Z', '2026-10-25T00:30:00.000Z'],
+]) {
+  test(`daylight saving: a ${name} 02:30 in Berlin sends exactly once`, async () => {
+    const s = setup({ now: at(from), reminders: { answeredCards: { enabled: true, at: '02:30', timeZone: 'Europe/Berlin' } } });
+    s.board.tasks = [card(5, 'lead', { answeredAt: at(from) - 2 * HOUR })];
+    const sends = [];
+    for (; s.t.now <= at(to); s.t.now += MINUTE) {
+      await tick(s);
+      if (s.claude.calls.length > sends.length) sends.push(new Date(s.t.now).toISOString());
+    }
+    assert.deepEqual(sends, [sentAt]);
+  });
+}
+
+// ---------------------------------------------------------------- a reminder that does not go out
+
+const awayClaude = (s) => { s.claude.result = { ok: false, why: '`lead` has no live session right now' }; };
+const waiting = (s) => s.relay.state.reminders.waiting;
+
+test('a reminder that could not be delivered waits and is retried every retrySeconds', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  awayClaude(s);
+  await tick(s);
+  assert.deepEqual(waiting(s), { lead: { day: '2026-12-03', cards: [{ card: '5', asker: 'lead' }] } });
+  s.t.now += 119_000; // retrySeconds is 120
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+  s.t.now += 1000;
+  await tick(s);
+  assert.equal(s.claude.calls.length, 2);
+  assert.ok(waiting(s).lead);
+  s.claude.result = { ok: true };
+  s.t.now += 120_000;
+  await tick(s);
+  assert.equal(s.claude.calls.length, 3);
+  assert.deepEqual(waiting(s), {});
+  assert.deepEqual(s.board.replies, []); // nothing is said in the card's thread
+});
+
+test('a waiting reminder is replaced by the next day\'s, never sent beside it', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  awayClaude(s);
+  await tick(s);
+  s.board.tasks.push(card(6, 'lead'));
+  s.claude.result = { ok: true };
+  s.t.now = NINE + 24 * HOUR;
+  await tick(s);
+  s.t.now += 121_000;
+  await tick(s);
+  assert.equal(s.claude.calls.length, 2);
+  assert.match(s.claude.calls[1].rest[0], /card #5\n {2}card #6/);
+  assert.deepEqual(waiting(s), {});
+});
+
+test('a waiting reminder whose day is past is dropped without being sent', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  awayClaude(s);
+  await tick(s);
+  s.claude.result = { ok: true };
+  s.t.now = NINE + 23 * HOUR; // 08:00 the next day: nothing is due yet
+  await tick(s);
+  assert.equal(s.claude.calls.length, 1);
+  assert.deepEqual(waiting(s), {});
+  assert.ok(s.notes.includes('reminder dropped agent=lead: it was for 2026-12-03'), s.notes.join('\n'));
+});
+
+test('a waiting reminder leaves out cards closed since, and is dropped when none are left', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead'), card(6, 'lead')];
+  awayClaude(s);
+  await tick(s);
+  s.board.tasks = [card(6, 'lead')];
+  s.t.now += 120_000;
+  await tick(s);
+  assert.doesNotMatch(s.claude.calls[1].rest[0], /card #5/);
+  s.board.tasks = [];
+  s.t.now += 120_000;
+  await tick(s);
+  assert.equal(s.claude.calls.length, 2);
+  assert.deepEqual(waiting(s), {});
+});
+
+test('a waiting reminder never wakes an agent that has since been marked a tool', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'scribe')];
+  s.command.result = { ok: false, why: 'exit 1' };
+  await tick(s);
+  s.relay.cfg.agents.scribe.tool = true;
+  s.t.now += 120_000;
+  await tick(s);
+  assert.equal(s.command.calls.length, 1);
+  assert.deepEqual(waiting(s), {});
+});
+
+test('a failure that will not change by waiting is not kept', async () => {
+  const s = setup({ agents: { web: { wake: { type: 'webhook', url: 'https://example.com/h' } } } });
+  s.board.tasks = [card(5, 'web')];
+  s.webhook.result = { ok: false, why: 'refused' };
+  await tick(s);
+  assert.deepEqual(waiting(s), {});
+  assert.ok(s.notes.includes('reminder not delivered agent=web: refused'));
+});
+
+test('a delivery that throws waits like any other that did not go out', async () => {
+  const s = setup();
+  s.board.tasks = [card(5, 'lead')];
+  s.claude.deliver = async () => { throw new Error('boom'); };
+  await tick(s);
+  assert.ok(waiting(s).lead);
+});
+
+// ---------------------------------------------------------------- pruning
+
+test('a complete listing prunes repliedAt to the answered open cards; a failed or truncated one prunes nothing', async () => {
+  const kept = { 5: NINE - 2 * HOUR, 6: NINE - 10 * MINUTE, 99: NINE - 9 * HOUR };
+  const tasks = [card(5, 'lead'), card(6, 'lead', { answeredAt: NINE - 10 * MINUTE })];
+
+  const failed = setup();
+  failed.relay.state.repliedAt = { ...kept };
+  failed.board.fail = true;
+  await tick(failed);
+  assert.deepEqual(failed.relay.state.repliedAt, kept);
+
+  const cut = setup();
+  cut.relay.state.repliedAt = { ...kept };
+  cut.board.pageSize = 1;
+  cut.board.tasks = Array.from({ length: 25 }, (_, i) => card(100 + i, 'lead')); // more than the 20 pages read
+  await tick(cut);
+  assert.deepEqual(cut.relay.state.repliedAt, kept);
+  assert.equal(cut.relay.state.reminders.day, null);
+  assert.equal(cut.claude.calls.length, 0);
+
+  const ok = setup();
+  ok.relay.state.repliedAt = { ...kept };
+  ok.board.tasks = tasks;
+  await tick(ok);
+  assert.deepEqual(ok.relay.state.repliedAt, { 5: kept[5], 6: kept[6] });
+});
