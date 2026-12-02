@@ -5,6 +5,7 @@ import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConfigError, configPath, loadConfig, sessionConfigWarning } from '../src/config.mjs';
 import { Relay } from '../src/relay.mjs';
+import { minutesOf, nextRun, parts, zoneOf } from '../src/reminder.mjs';
 import { pingText, when } from '../src/ping.mjs';
 import * as queue from '../src/queue.mjs';
 import { applyTheme } from '../src/theme/apply.mjs';
@@ -78,6 +79,7 @@ async function main() {
       const { cfg, file } = config();
       console.log(`config  ${file}\nboard   ${cfg.board}\nrelay   writes as ${cfg.relay}; asks channel ${cfg.asks}; handoffs ${cfg.handoffs.join(', ')}`);
       console.log(`fallback ${cfg.fallback ?? '(none: a new post that names no agent wakes nobody)'}`);
+      console.log(reminderLine(cfg));
       for (const a of Object.values(cfg.agents)) {
         const w = a.wake;
         const how = !w ? 'not woken (no wake)' : !w.enabled ? `${w.type}, turned off`
@@ -155,6 +157,17 @@ async function main() {
 }
 
 process.exitCode = await main();
+
+/** The reminder setting, and when it is next sent: now, when today's time has passed and it hasn't gone out. */
+function reminderLine(cfg) {
+  const { enabled, at } = cfg.reminders.answeredCards;
+  if (!enabled) return 'reminder off';
+  const zone = zoneOf(cfg);
+  const lastDay = new Relay(cfg).load().reminders?.day ?? null;
+  const next = parts(nextRun(Date.now(), zone, minutesOf(at), lastDay), zone);
+  const two = (n) => String(n).padStart(2, '0');
+  return `reminder ${at} ${zone}, next ${next.day} ${two(Math.floor(next.minutes / 60))}:${two(next.minutes % 60)}`;
+}
 
 /** What `check` can see is missing for an agent's wake: its folder, its program, its headers file. */
 function setupWarnings(agent, file) {

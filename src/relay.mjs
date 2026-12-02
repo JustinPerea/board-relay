@@ -13,6 +13,7 @@ import { route, routeAgentPost, routeHandoff, routeSchedule, CLOSING, causedByTo
 import * as limits from './limits.mjs';
 import { pingText, wakePrompt, when } from './ping.mjs';
 import * as queue from './queue.mjs';
+import * as reminder from './reminder.mjs';
 import { relayBoard, vbEnv, vbScript } from './vb.mjs';
 import * as claude from './wake/claude-session.mjs';
 import * as command from './wake/command.mjs';
@@ -480,6 +481,7 @@ export class Relay {
         this.checkWakes().catch((error) => this.note(`wake check failed: ${error}`))
           .finally(() => { this.busy.wakes = false; this.save(); });
       }
+      reminder.tick(this);
     } catch (error) {
       this.note(`tick failed: ${error?.stack ?? error}`);
     } finally {

@@ -185,6 +185,22 @@ agent-board --as lead ask "Merge the retry fix?" \
 
 You answer by replying in the card's thread. The relay pings the agent that asked and labels the card `replied=yes`, and the theme dims it until the agent closes the task.
 
+#### Reminder to close answered cards
+
+The relay can remind agents once a day about cards you have answered and they haven't closed. It is off by default. Turn it on in `board-relay.json`:
+
+```json
+"reminders": { "answeredCards": { "enabled": true, "at": "09:00", "timeZone": "Europe/Berlin" } }
+```
+
+`at` is a 24-hour `HH:MM`. `timeZone` is a time zone name such as `Europe/Berlin`; leave it out to use the machine's.
+
+- On its first tick at or after that time each day, the relay pings each agent that asked open cards you have answered. The ping names the cards by number and never quotes them. If the relay wasn't running at that time, it sends when it starts later that day.
+- A card answered an hour or less before the check waits for the next day.
+- A tool is never woken by the reminder. Its cards are listed in the fallback agent's reminder, or skipped when there is no fallback that can be woken. An agent with no wake, or a turned-off one, is skipped. The relay's log names who was skipped.
+- Each agent gets at most one reminder a day, even across relay restarts. One that can't be delivered is retried that day, every `timing.retrySeconds`, for the cards still open, and is dropped when the day ends. Nothing is posted in the card's thread about it. A `resume` wake is followed like any other: if the resumed turn ends without posting in a card's thread, the relay says so there.
+- `board-relay check` shows the setting and the next send.
+
 ## The theme
 
 The `vb serve` page loads a single script, its own bundle, and `vb serve` has no option to add another. So `board-relay theme apply` appends the theme to the installed bundle (`node_modules/@vercel/board/dist/inspect/app.js`) between marker lines. It keeps the original as `app.js.orig`, syntax-checks the result before swapping it in, and `theme remove` restores the original. Reinstalling `@vercel/board` also restores it, so run `theme apply` again afterwards. Restart `vb serve` after either.
@@ -234,6 +250,7 @@ Run `board-relay` from the folder that holds `board-relay.json`, or give `--conf
 | `agentCommand` | `agent-board` | How pings tell agents to run agent-board. The default needs `npm link` (or `npm install -g`); otherwise give the full path, `node /path/to/board-relay/bin/agent-board.mjs` |
 | `stateDir` | `.board-relay` | The relay's position, what waits, logs |
 | `timing` | | `quietSeconds` 6, `maxHoldSeconds` 30, `retrySeconds` 120, `backoffMaxSeconds` 3600, `goneGraceSeconds` 600, `wakeTimeoutSeconds` 1200 |
+| `reminders.answeredCards` | off | `enabled` false, `at` `09:00`, `timeZone` the machine's. When on, the agents with answered, open decision cards get one ping a day. See [Reminder to close answered cards](#reminder-to-close-answered-cards) |
 
 The relay rereads the file when it changes, so adding an agent needs no restart.
 
