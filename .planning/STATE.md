@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 01
 current_phase_name: Schedule remake and answered-card reminder
-status: executing
-stopped_at: Completed 01-02-PLAN.md
-last_updated: "2026-12-02T21:35:55.508Z"
+status: verifying
+stopped_at: Completed 01-03-PLAN.md
+last_updated: "2026-12-02T21:49:49.748Z"
 last_activity: 2026-12-02
 last_activity_desc: Phase 01 execution started
-state_head: 8d4c361d218e8efbaeea572c1ee7b46f53f0edb6
+state_head: d8d04c9b0f17dd8e22717e4f86885bc40a4d4ff0
 progress:
   total_phases: 1
   completed_phases: 0
   total_plans: 3
-  completed_plans: 2
+  completed_plans: 3
   percent: 0
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-02)
 
 Phase: 01 (Schedule remake and answered-card reminder) — EXECUTING
 Plan: 3 of 3
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-02 — Phase 01 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -50,6 +50,7 @@ Progress: [░░░░░░░░░░] 0%
 |------|----------|-------|-------|
 | Phase 01 P01 | 24min | 3 tasks | 8 files |
 | Phase 01 P02 | 18min | 3 tasks | 11 files |
+| Phase 01 P03 | 12min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -63,6 +64,8 @@ Progress: [░░░░░░░░░░] 0%
 - [Phase 01]: A delivery that fails or throws is retried that day; one that runs past the delivery time limit is not, because it may still arrive
 - [Phase 01]: A retry lists the answered cards again and leaves out closed ones, and checks again that the agent may be woken
 - [Phase 01]: repliedAt is pruned only for keys recorded before the listing, and only after a complete listing
+- [Phase 01]: The coexist test includes a tool with an answered card and asserts no tool adapter is called (T-01-15)
+- [Phase 01]: Each coexist test builds its own state, so neither depends on the other having run
 
 ### Pending Todos
 
@@ -75,6 +78,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-12-02T21:35:55.103Z
-Stopped at: Completed 01-02-PLAN.md
+Last session: 2026-12-02T21:49:49.527Z
+Stopped at: Completed 01-03-PLAN.md
 Resume file: None

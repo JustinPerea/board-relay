@@ -11,16 +11,16 @@ These are the two features `implementation-notes.md` lists as left out. How each
 
 - [x] **SCHED-01**: After `vb serve` restarts, a scheduled post that was pending when the board stopped and whose time has not come is pending again, for the same time, channel or thread, and profile
 - [x] **SCHED-02**: A scheduled post whose time passed while the board was down follows one documented rule, and the thread says what happened to it
-- [ ] **SCHED-03**: A schedule is never remade twice or sent twice, across relay restarts and repeated board restarts
+- [x] **SCHED-03**: A schedule is never remade twice or sent twice, across relay restarts and repeated board restarts
 - [x] **SCHED-04**: The relay remakes only pending schedules the board itself lists that were made under an agent profile, each under that same profile, so a remade schedule gives no writer more than the original did (profiles are names, not identities). The person's own lost schedules are reported in their thread, not remade
-- [ ] **SCHED-05**: The README and `docs/reference.md` Limits say what is remade and what isn't
+- [x] **SCHED-05**: The README and `docs/reference.md` Limits say what is remade and what isn't
 
 ### Reminder to close answered cards
 
 - [x] **CARD-01**: The person can turn on a daily reminder in `board-relay.json` and set its time of day and time zone; it is off by default
 - [x] **CARD-02**: Once a day at that time, each agent that asked one or more decision cards the person has answered and the agent hasn't closed gets one ping naming those cards
-- [ ] **CARD-03**: The reminder never starts a tool's run, and it is sent at most once per day per agent, across relay restarts
-- [ ] **CARD-04**: `docs/reference.md` documents the setting, and `board-relay check` reports it
+- [x] **CARD-03**: The reminder never starts a tool's run, and it is sent at most once per day per agent, across relay restarts
+- [x] **CARD-04**: `docs/reference.md` documents the setting, and `board-relay check` reports it
 
 ## v2 Requirements
 
@@ -40,13 +40,13 @@ These are the two features `implementation-notes.md` lists as left out. How each
 |-------------|-------|--------|
 | SCHED-01 | Phase 1 | Complete |
 | SCHED-02 | Phase 1 | Complete |
-| SCHED-03 | Phase 1 | Pending |
+| SCHED-03 | Phase 1 | Complete |
 | SCHED-04 | Phase 1 | Complete |
-| SCHED-05 | Phase 1 | Pending |
+| SCHED-05 | Phase 1 | Complete |
 | CARD-01 | Phase 1 | Complete |
 | CARD-02 | Phase 1 | Complete |
-| CARD-03 | Phase 1 | Pending |
-| CARD-04 | Phase 1 | Pending |
+| CARD-03 | Phase 1 | Complete |
+| CARD-04 | Phase 1 | Complete |
 
 **Coverage:**
 - v1 requirements: 9 total
