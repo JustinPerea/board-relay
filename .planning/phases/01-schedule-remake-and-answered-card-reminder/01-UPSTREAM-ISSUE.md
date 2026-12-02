@@ -1,4 +1,4 @@
-Draft. Not filed: filing is Justin's call (SCHED-06).
+Not filed (2026-12-02). Justin said to file it, but the bug was already reported as vercel/board#830 and fixed by PR #842, merged 2026-11-30 and not in a release yet (0.57.0, 2026-11-28, is the newest). This draft would have been a duplicate.
 
 # vb serve: pending schedules are never sent after a restart
 

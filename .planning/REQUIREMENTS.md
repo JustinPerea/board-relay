@@ -25,7 +25,7 @@ These are the two features `implementation-notes.md` lists as left out. How each
 ## v2 Requirements
 
 - **LIVE-01**: Live runs for the README status rows still marked untested (Codex, Hermes, Grok Bot, Devin cloud, the `claude -p` messenger)
-- **SCHED-06**: The schedule fix raised upstream in `vercel/board`, if it isn't there already (needs Justin's yes)
+- **SCHED-06**: The schedule fix raised upstream in `vercel/board`, if it isn't there already (needs Justin's yes). Already there: vercel/board#830, fixed by PR #842 (merged 2026-11-30, not in a release as of 0.57.0)
 
 ## Out of Scope
 
