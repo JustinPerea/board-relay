@@ -728,3 +728,48 @@ test('remade attachments keep their names, in order, and two files whose names w
   assert.deepEqual(pending(s)[0].attachments.map((x) => x.name), ['1-a.txt', 'a.txt', 'a.txt']);
   assert.deepEqual(s.board.downloads.map((d) => d[0]), ['a1', 'a2', 'a3']);
 });
+
+test('downloaded copies are removed whichever way a plan ends', async () => {
+  const folderOf = (s) => path.dirname(path.dirname(s.board.downloads[0][1]));
+  const att = [{ id: 'a1', name: 'f.txt', size: 5 }, { id: 'a2', name: 'g.txt', size: 5 }];
+  // the agent leaves the config between the cancel and the create
+  const a = setup();
+  a.board.add({ re: '7', attachments: att });
+  a.board.onCancel = (r) => { r.by = { profile: 'ghost' }; };
+  await restarted(a);
+  await drive(a, 3);
+  assert.equal(a.relay.state.schedules.plans.s1.outcome, 'reported');
+  assert.equal(a.board.downloads.length, 2);
+  assert.ok(!fs.existsSync(folderOf(a)), 'unconfigured: folder left behind');
+  assert.deepEqual(Object.keys(a.relay.sched.files), []);
+  // its owner cancels it first
+  const b = setup();
+  b.board.add({ re: '7', attachments: att });
+  b.board.onCancel = ownerCancel('scribe');
+  await restarted(b);
+  await drive(b, 3);
+  assert.equal(b.relay.state.schedules.plans.s1.outcome, 'owner-canceled');
+  assert.ok(!fs.existsSync(folderOf(b)), 'owner-canceled: folder left behind');
+  // the thread is deleted after the download is not possible (checked first), and a nothing-left repeat is dropped
+  const c = setup();
+  c.board.add({ re: '7', attachments: att, every: HOUR, times: 2, sent: 1, next: iso(T0 + 1000) });
+  c.board.onCancel = (r) => { r.sent = 2; };
+  await restarted(c);
+  await drive(c, 3);
+  assert.ok(!fs.existsSync(folderOf(c)), 'ended: folder left behind');
+});
+
+test('download folders left by an earlier run are swept once, old ones only', async () => {
+  const stale = fs.mkdtempSync(path.join(os.tmpdir(), 'br-sched-'));
+  const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'br-sched-'));
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), 'br-other-'));
+  dirs.push(fresh, other);
+  const old = new Date(Date.now() - 2 * DAY);
+  fs.utimesSync(stale, old, old);
+  fs.utimesSync(other, old, old);
+  const s = setup();
+  await drive(s);
+  assert.ok(!fs.existsSync(stale), 'the old folder is removed');
+  assert.ok(fs.existsSync(fresh), 'a recent folder (maybe another relay\'s) stays');
+  assert.ok(fs.existsSync(other), 'a folder with another name stays');
+});

@@ -216,6 +216,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **Attachment names are kept (WR-02).** `vb schedule --attach` names an upload by its path's basename, so each download goes in its own numbered folder inside the private temp folder and keeps its name. The first version prefixed `1-`, `2-` to the name and could make two files share a path.
 
+- **Downloaded copies are always removed (WR-03).** `advance()` drops a plan's files whenever the plan reaches `done`, and the first schedule check of a process removes `br-sched-*` folders in the temp directory that are over a day old (a crash after a download).
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.

@@ -28,6 +28,7 @@ const SID_RE = /^s\d{1,15}$/;
 // the board's own rule for a channel path (`ChannelPath` in its schemas): lowercase segments joined by `/`
 const CHANNEL_RE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/;
 const LABEL_KEY_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const TMP_PREFIX = 'br-sched-';
 const ATT_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export const instanceStart = (expiresAt) => {
@@ -166,8 +167,28 @@ export async function onSent(relay, ev) {
 
 // ------------------------------------------------------------ the work
 
+/** Once per process: remove download folders an earlier run left behind (a crash after a download). Only folders
+ *  older than a day, so a relay running beside this one keeps its own. */
+function sweepStale(relay) {
+  const s = sched(relay);
+  if (s.swept) return;
+  s.swept = true;
+  const mine = new Set(Object.values(s.files ?? {}).map((f) => f.dir));
+  try {
+    for (const name of fs.readdirSync(os.tmpdir())) {
+      if (!name.startsWith(TMP_PREFIX)) continue;
+      const dir = path.join(os.tmpdir(), name);
+      if (mine.has(dir)) continue;
+      if (Date.now() - fs.statSync(dir).mtimeMs > KEEP_MS) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  } catch (error) {
+    relay.note(`schedule download folders not swept: ${error?.message ?? error}`);
+  }
+}
+
 async function work(relay) {
   const s = sched(relay);
+  sweepStale(relay);
   let stuck = false;
   if (s.flag) stuck = !(await probe(relay));
   if (!stuck) stuck = !(await advance(relay));
@@ -236,6 +257,7 @@ async function advance(relay) {
       relay.note(`schedule ${id} failed: ${error?.message ?? error}`);
       settled = false;
     }
+    if (plan.phase === 'done') dropFiles(relay, id); // whichever way it ended, the downloaded copies go
     relay.save();
   }
   prune(relay);
@@ -338,7 +360,7 @@ async function attachmentsOf(relay, rec) {
   if (!atts.length) return null;
   const total = atts.reduce((a, x) => a + (Number(x?.size) || 0), 0);
   if (total > ATTACH_MAX || atts.some((x) => !ATT_RE.test(String(x?.id)))) return false;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'br-sched-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), TMP_PREFIX));
   const paths = [];
   for (const [i, a] of atts.entries()) {
     const safe = path.basename(String(a.name ?? '')).replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+$/, '') || `file-${i + 1}`;
