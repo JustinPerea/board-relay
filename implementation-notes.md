@@ -207,6 +207,8 @@ Measured on `@vercel/board` 0.56.1 with a throwaway `vb serve`, then fixed one f
 
 - **One stop only (CR-01).** The board refuses a create with more than one of `--until`, `--for` and `--times`, stores `--for` as `until`, and so never holds a schedule with both `times` and `until`. A remake still handles a record that does: it passes the one stop that ends first, `--until` when the last of the remaining runs would fall after it, else `--times`. Only a unit test covers it, since the board can't make such a record.
 
+- **The board's channel rule, checked before the cancel (CR-02).** `CHANNEL_RE` is now the board's own `ChannelPath` (lowercase segments joined by `/`, so `www/production` passes). A channel schedule with a name the relay can't use is reported and left pending; it is never canceled first.
+
 ### Reminder
 
 - **The day** is a day key in the configured time zone (else the machine's), saved before anything is sent, so each agent gets at most one reminder a day across relay restarts.

@@ -25,7 +25,8 @@ const ATTACH_MAX = 50 * 1024 * 1024;
 const KEEP_MS = 24 * 3600e3;
 const LATE_KEEP_MS = 7 * 86400e3;
 const SID_RE = /^s\d{1,15}$/;
-const CHANNEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+// the board's own rule for a channel path (`ChannelPath` in its schemas): lowercase segments joined by `/`
+const CHANNEL_RE = /^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\/?$/;
 const LABEL_KEY_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const ATT_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -94,6 +95,8 @@ export function lostLine(rec, why, whenText) {
         : `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: its profile is not an agent in the relay's config.`;
     case 'attachment':
       return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and could not be made again with its attachment; schedule it again.`;
+    case 'channel':
+      return `Relay: schedule ${id} (${whenText}) was lost when the board restarted and was not made again: its channel name is not one the relay can use; schedule it again.`;
     default:
       return `Relay: schedule ${id} was lost when the board restarted, and its remaining sends fell while the board was down, so it was not made again.`;
   }
@@ -108,6 +111,7 @@ export function asksWhy(rec, why, whenText, cfg) {
     person: `it is ${cfg.owner}'s own schedule`,
     unknown: validProfile(profile) ? `\`${profile}\` is not an agent in the relay's config` : 'its profile is not an agent in the relay\'s config',
     attachment: 'its attachment could not be downloaded again',
+    channel: 'its channel name is not one the relay can use',
     ended: 'its remaining sends fell while the board was down',
   }[why];
   return `schedule ${rec.id} (${whenText}) by ${whom} in \`${cfg.asks}\` was lost when the board restarted and was not made again (${reason}); `
@@ -267,7 +271,12 @@ async function cancelPhase(relay, id, plan) {
   if (rec === null) { finish(relay, plan, 'missing'); return true; }
   if (rec.state === 'done') { finish(relay, plan, 'fired'); return true; }
   if (rec.state === 'canceled') { plan.phase = 'create'; relay.save(); return 'next'; }
-  // pending: what must hold before the board is touched
+  // pending: what must hold before the board is touched. A schedule the relay could not make again is never canceled.
+  if (rec.re == null && !CHANNEL_RE.test(String(rec.channel))) {
+    plan.kind = 'report'; plan.why = 'channel'; plan.phase = 'report';
+    relay.save();
+    return reportStep(relay, id, plan);
+  }
   if (rec.re != null) {
     const t = await relay.board.readThread(rec.re);
     const missing = t.ok ? !t.messages?.[String(rec.re)] : (plan.tries = (plan.tries ?? 0) + 1) >= 3;

@@ -562,3 +562,37 @@ test('a failure inside onSent is caught, noted, and the pings are still held', a
   assert.ok(s.relay.held.scribe?.items.some((i) => i.kind === 'schedule'));
   assert.ok(s.notes.some((n) => n.startsWith('schedule note failed: ')));
 });
+
+test('a schedule in a nested channel is remade in that channel', async () => {
+  const s = setup();
+  const old = s.board.add({ channel: 'www/production', text: SECRET });
+  await restarted(s);
+  await drive(s, 2);
+  assert.equal(s.board.table.find((r) => r.id === old.id).state, 'canceled');
+  const [c] = creates(s);
+  assert.equal(c.args[1], 'www/production');
+  assert.equal(pending(s)[0].channel, 'www/production');
+  noSecret(s);
+});
+
+test('a schedule whose channel the relay cannot use is reported before any cancel, and stays pending', async () => {
+  for (const channel of ['Bad Channel', 'a//b', 'UPPER', '-x']) {
+    const s = setup();
+    const old = s.board.add({ channel });
+    await restarted(s);
+    await drive(s, 3);
+    assert.equal(cancels(s).length, 0, channel);
+    assert.equal(creates(s).length, 0, channel);
+    assert.equal(s.board.table.find((r) => r.id === old.id).state, 'pending', channel);
+    const plan = s.relay.state.schedules.plans[old.id];
+    assert.equal(plan.why, 'channel');
+    assert.equal(plan.outcome, 'reported');
+    assert.ok(s.notes.includes(`schedule ${old.id} not reported: its channel name is not usable`), s.notes.join('\n'));
+  }
+});
+
+test('lostLine and asksWhy have a channel reason', () => {
+  const rec = { id: 's4', by: { profile: 'bob' }, text: SECRET };
+  assert.equal(schedules.lostLine(rec, 'channel', 'W'), 'Relay: schedule s4 (W) was lost when the board restarted and was not made again: its channel name is not one the relay can use; schedule it again.');
+  assert.match(schedules.asksWhy(rec, 'channel', 'W', { asks: 'decisions', owner: 'Ada' }), /\(its channel name is not one the relay can use\)/);
+});
