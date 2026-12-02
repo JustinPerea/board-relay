@@ -17,10 +17,10 @@ affects: [phase-01-verification]
 actuals:
   tokens: 6055
   tasks: 2
-  commits: 2
-commits: 2
+  commits: 4
+commits: 4
 plan_head_before: b25d126c8a2b5f752a7b1d1be94fa88eb88aa9f4
-plan_head_after: fa1e762f4499e56340c7f10e8c19035509be31e2
+plan_head_after: ee527d12b7c3e7e2a22e09ba7ac41d3747f9326c
 
 tech-stack:
   added: []
@@ -105,9 +105,9 @@ status: complete
 ## Task Commits
 
 1. **Task 1: Tracer, both features in one tick** - `0086439` (test)
-2. **Task 2: Docs and full suite** - `fa1e762` (docs)
+2. **Task 2: Docs and full suite** - `fa1e762` (docs), then `ee527d1` (docs: missing decisions and the test count)
 
-The plan metadata commit holds this file alone.
+The plan metadata commits (`5f1a55a` and the one after it) each hold this file alone. The `commits: 4` above is `git rev-list --count` from the plan's starting commit, so it includes `5f1a55a`.
 
 The tracer's verify command was run again after its commit and passed (3 of 3), so execution continued to Task 2 without a checkpoint.
 
@@ -162,7 +162,7 @@ None - no external service configuration required.
 
 ## Self-Check: PASSED
 
-- `test/phase1-coexist.test.mjs` exists, and `0086439` and `fa1e762` are in the log.
+- `test/phase1-coexist.test.mjs` exists, and `0086439`, `fa1e762`, `5f1a55a` and `ee527d1` are in the log.
 - Task 1 checks: 3 `test(` calls; the schedules and reminder tests pass together (58 of 58).
 - Task 2 checks: the old pitfall sentence is gone, both modules are named, the left-out rows are gone, the new heading appears once, README has one link to the reminder section, no reminder line names a wake-type gate, and no file under `src/` or `bin/` changed.
-- Plan verification: `npm test` passed 241 of 241 on the content of `fa1e762` (the test-count lines were added to `implementation-notes.md` after that run, and the link test was run again); the home path and session id scan found nothing.
+- Plan verification: `npm test` passed 241 of 241 on the content of `ee527d1`, the last change outside this file; the home path and session id scan found nothing.
