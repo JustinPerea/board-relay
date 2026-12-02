@@ -24,8 +24,11 @@ This milestone adds the two features `implementation-notes.md` lists as left out
 **Plans**: 3 plans
 
 Plans:
+**Wave 1**
 - [ ] 01-01-PLAN.md — (wave 1) Schedules after a board restart: restart probe, remake under the same profile, late sends, reports, docs, draft upstream issue (SCHED-01..05)
 - [ ] 01-02-PLAN.md — (wave 1) Daily reminder to close answered decision cards: config, ping, check line, docs (CARD-01..04)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 01-03-PLAN.md — (wave 2) Integration: both hooks in one tick, ARCHITECTURE.md, implementation-notes.md, README reminder row, full suite
 
 **Parallelism note for the planner**: the schedule remake (SCHED-01..05) and the reminder (CARD-01..04) are independent of each other. Put them in separate plans that touch disjoint files so they can run in parallel. Both touch shared relay state, so each plan should own its own state key and its own tick branch, and any shared edit points (`emptyState()` in `src/queue.mjs`, `tick()` in `src/relay.mjs`, `src/vb.mjs`) need a merge-safe split or a single owner. The documentation updates for each feature stay inside its own plan.
