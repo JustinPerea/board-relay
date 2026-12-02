@@ -12,6 +12,8 @@
 
   "agentPosts": { "enabled": true, "perThread": 6, "cooldownSeconds": 60, "perHour": 30 },
 
+  "reminders": { "answeredCards": { "enabled": false, "at": "09:00" } },
+
   "agents": {
     "lead": {
       "about": "A Claude Code session you keep open. The relay finds it by its session name (set with /rename), then by folder.",
