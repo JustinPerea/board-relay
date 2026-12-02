@@ -3,6 +3,7 @@
 // still open is read from the board: open tasks in the asks channel labeled kind=decision and replied=yes.
 //
 // A reminder goes through the relay's serial() and attempt() only. A failed one posts nothing in the card's thread.
+// A tool is never woken by it, and each agent gets at most one a day: the day is saved before anything is sent.
 import { canonicalZone } from './config.mjs';
 import { ID_RE, ownerOf } from './route.mjs';
 
@@ -69,16 +70,18 @@ export async function answeredCards(run, asks) {
   return { ok: false };
 }
 
-/** Whether the reminder may ping this agent. */
+/** Whether a timer may wake this agent: not a tool (the gate routeSchedule() uses), with a wake turned on. */
 function eligible(cfg, agent) {
   const entry = cfg.agents[agent];
-  return Boolean(entry && !entry.tool && entry.wake?.enabled && ['claude-session', 'command'].includes(entry.wake.type));
+  return Boolean(entry && !entry.tool && entry.wake?.enabled);
 }
 
-/** Map(agent -> [{card, asker}]), cards in ascending order: who is reminded about which answered cards. Pure. */
-export function recipients(tasks, cfg, now, repliedAt = {}) {
+/** Map(agent -> [{card, asker}]), cards in ascending order: who is reminded about which answered cards. A tool's
+ *  cards go to the fallback's reminder. Pure apart from `note`, told once per agent whose cards are skipped. */
+export function recipients(tasks, cfg, now, repliedAt = {}, note = () => {}) {
   const out = new Map();
   const seen = new Set();
+  const skipped = new Set();
   for (const t of tasks) {
     const message = t.message ?? {};
     const card = String(message.id);
@@ -86,59 +89,123 @@ export function recipients(tasks, cfg, now, repliedAt = {}) {
     seen.add(card);
     // the from= label is board text anyone can write: it counts only when it names a configured agent
     const asker = ownerOf(message);
-    if (!Object.hasOwn(cfg.agents, asker) || !eligible(cfg, asker)) continue;
+    if (!Object.hasOwn(cfg.agents, asker)) continue;
     const answered = repliedAt[card] ?? Date.parse(t.last?.createdAt);
     if (Number.isFinite(answered) && !(answered < now - HOUR)) continue;
-    if (!out.has(asker)) out.set(asker, []);
-    out.get(asker).push({ card, asker });
+    const { tool } = cfg.agents[asker];
+    const to = tool ? cfg.fallback : asker;
+    if (!to || !eligible(cfg, to)) {
+      if (!skipped.has(asker)) note(`reminder skipped agent=${asker}: ${tool ? 'tools are not woken on a timer' : 'its wake is off'}`);
+      skipped.add(asker);
+      continue;
+    }
+    if (!out.has(to)) out.set(to, []);
+    out.get(to).push({ card, asker });
   }
   for (const list of out.values()) list.sort((a, b) => Number(a.card) - Number(b.card));
   return out;
 }
 
-// ---------------------------------------------------------------- the daily check
+// ---------------------------------------------------------------- sending
 
 const itemsOf = (cards) => cards.map(({ card, asker }) => ({ kind: 'reminder', thread: card, post: null, what: 'answered, not closed', asker }));
+const idsOf = (tasks) => new Set(tasks.map((t) => String(t.message?.id)));
 
-async function send(relay, agent, cards) {
-  const r = await relay.serial(agent, () => relay.attempt(agent, itemsOf(cards)));
-  const list = cards.map((c) => c.card).join(',');
-  relay.note(r?.ok ? `reminded agent=${agent} cards=${list}` : `reminder not delivered agent=${agent}: ${r?.why ?? 'the wake did not finish'}`);
+/** One try. A reminder that may still go out later is left in state.reminders.waiting, one per agent. */
+async function send(relay, agent, cards, day) {
+  const r = await relay.serial(agent, async () => {
+    // checked at the moment of sending: a config reload may have made the agent a tool or turned its wake off
+    if (!eligible(relay.cfg, agent)) return { ok: false, why: `\`${agent}\` is no longer woken on a timer`, retry: false };
+    try {
+      return await relay.attempt(agent, itemsOf(cards));
+    } catch (error) {
+      return { ok: false, why: error.message, retry: true };
+    }
+  });
+  if (r?.ok) {
+    relay.note(`reminded agent=${agent} cards=${cards.map((c) => c.card).join(',')}`);
+    return;
+  }
+  // serial() resolves false when a wake ran past its limit. It may still arrive, so it is not sent again.
+  relay.note(`reminder not delivered agent=${agent}: ${r?.why ?? 'the wake did not finish'}`);
+  if (!r?.retry) return;
+  relay.state.reminders.waiting[agent] = { day, cards };
+  relay.remind.lastRetry = relay.clock();
+  relay.save();
 }
 
+// ---------------------------------------------------------------- the daily check, and what waits
+
 async function check(relay, day) {
+  // only what was recorded before the listing is pruned: a reply that lands while it is read is kept
+  const recorded = Object.keys(relay.state.repliedAt);
   const found = await answeredCards(relay.board.run, relay.cfg.asks);
   if (!found.ok) {
-    // nothing saved, so the same day is tried again; said once per outage
+    // nothing saved or pruned, so the same day is tried again; said once per outage
     if (!relay.remind.listFailing) relay.note('reminder: could not list answered cards; trying again');
     relay.remind.listFailing = true;
     return;
   }
   if (relay.remind.listFailing) relay.note('reminder: answered cards listed again');
   relay.remind.listFailing = false;
+  const open = idsOf(found.tasks);
+  for (const id of recorded) if (!open.has(id)) delete relay.state.repliedAt[id];
   const state = relay.state.reminders;
   state.day = day;
   relay.save();
-  const to = recipients(found.tasks, relay.cfg, relay.clock(), relay.state.repliedAt);
+  const to = recipients(found.tasks, relay.cfg, relay.clock(), relay.state.repliedAt, (m) => relay.note(m));
   await Promise.all([...to].map(([agent, cards]) => {
+    if (state.sent[agent] === day) return null;
     state.sent[agent] = day;
+    delete state.waiting[agent]; // today's replaces an older one
     relay.save(); // before the send: at most one reminder a day, whatever happens to this process
-    return send(relay, agent, cards);
+    return send(relay, agent, cards, day);
   }));
 }
 
-/** Called once a second by the relay. Returns the check under way when it starts one, which the relay ignores. */
+/** Try today's waiting reminders again, for the cards still open; drop those of an earlier day. */
+async function retry(relay) {
+  const { waiting } = relay.state.reminders;
+  const today = parts(relay.clock(), zoneOf(relay.cfg)).day;
+  for (const [agent, w] of Object.entries(waiting)) {
+    if (w.day === today) continue;
+    delete waiting[agent];
+    relay.note(`reminder dropped agent=${agent}: it was for ${w.day}`);
+  }
+  if (!Object.keys(waiting).length) return;
+  const found = await answeredCards(relay.board.run, relay.cfg.asks);
+  if (!found.ok) return;
+  const open = idsOf(found.tasks);
+  await Promise.all(Object.entries(waiting).map(([agent, w]) => {
+    delete waiting[agent];
+    const cards = w.cards.filter((c) => open.has(c.card));
+    if (!cards.length) return null;
+    relay.save(); // out of the saved state while it is sent, so a restart can't send it twice
+    return send(relay, agent, cards, w.day);
+  }));
+}
+
+/** Called once a second by the relay. Returns the work it starts, if any, which the relay ignores. */
 export function tick(relay) {
   const set = relay.cfg.reminders?.answeredCards;
   if (!relay.board.run || !set?.enabled) return undefined;
   const r = (relay.remind ??= { busy: false, lastRetry: 0, lastList: 0, listFailing: false });
   const state = (relay.state.reminders ??= { day: null, sent: {}, waiting: {} });
   if (r.busy) return undefined;
-  const day = dueDay(relay.clock(), zoneOf(relay.cfg), minutesOf(set.at), state.day);
-  if (day === null || relay.clock() - r.lastList < LIST_EVERY) return undefined;
-  r.lastList = relay.clock();
+  const now = relay.clock();
+  const day = dueDay(now, zoneOf(relay.cfg), minutesOf(set.at), state.day);
+  let work;
+  if (day !== null) {
+    if (now - r.lastList < LIST_EVERY) return undefined;
+    r.lastList = now;
+    work = () => check(relay, day);
+  } else {
+    if (!Object.keys(state.waiting).length || now - r.lastRetry < relay.cfg.timing.retrySeconds * 1000) return undefined;
+    r.lastRetry = now;
+    work = () => retry(relay);
+  }
   r.busy = true;
-  r.running = check(relay, day)
+  r.running = work()
     .catch((error) => relay.note(`reminder check failed: ${error?.stack ?? error}`))
     .finally(() => { r.busy = false; relay.save(); });
   return r.running;
