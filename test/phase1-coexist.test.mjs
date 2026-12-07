@@ -172,7 +172,7 @@ test('a relay restart over the same state does neither again', async () => {
   const again = relayOver(s.dir, s.board, s.t);
   again.relay.load();
   for (const key of ['cursor', 'held', 'pending', 'repliedAt', 'schedules', 'reminders'])
-    assert.deepEqual(again.relay.state[key], before[key], `state.${key} after a reload`);
+    assert.deepEqual(JSON.parse(JSON.stringify(again.relay.state[key])), before[key], `state.${key} after a reload`);
   await tickAndSettle(again.relay);
 
   assert.ok(s.board.runs.slice(runsBefore).some((r) => r.args[0] === 'whoami'), 'the restart probe ran');

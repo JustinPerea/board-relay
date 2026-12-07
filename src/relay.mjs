@@ -68,13 +68,14 @@ export class Relay {
 
   load() {
     try {
-      this.state = { ...queue.emptyState(), ...JSON.parse(readFileSync(this.statePath, 'utf8')) };
+      this.state = queue.normalizeState(JSON.parse(readFileSync(this.statePath, 'utf8')));
     } catch {
       this.state = queue.emptyState();
     }
     // Sends that were under way when the relay stopped go out again: a ping may arrive twice, never not at all.
     for (const f of this.state.inflight) {
-      const h = (this.state.held[f.agent] ??= { items: [], first: 0, last: 0 });
+      const h = Object.hasOwn(this.state.held, f.agent) ? this.state.held[f.agent]
+        : (this.state.held[f.agent] = { items: [], first: 0, last: 0 });
       h.items.push(...f.items);
     }
     this.state.inflight = [];
@@ -101,8 +102,8 @@ export class Relay {
     const msg = ev.message ?? {};
     const byPerson = isPerson(msg.by) || isPerson(ev.payload?.by);
     const author = String(msg.by?.profile ?? '').toLowerCase();
-    const byAgent = ev.type === 'message.posted' && cfg.agentPosts.enabled && Boolean(cfg.agents[author]) && !byPerson;
-    const thread = (byPerson || byAgent) && msg.id ? (await this.board.readThread(msg.re ?? msg.id)).messages : {};
+    const byAgent = ev.type === 'message.posted' && cfg.agentPosts.enabled && Object.hasOwn(cfg.agents, author) && !byPerson;
+    const thread = (byPerson || byAgent) && msg.id ? (await this.board.readThread(msg.re ?? msg.id)).messages : Object.create(null);
     // a person's own post or task action, not a reaction or an agent's action on the person's post
     const personActed = ev.type === 'message.posted' || ev.type === 'message.edited' ? isPerson(msg.by)
       : ev.type?.startsWith('task.') && isPerson(ev.payload?.by);
@@ -123,7 +124,7 @@ export class Relay {
     }
     const now = this.clock();
     for (const [agent, it] of pairs) {
-      const h = (this.held[agent] ??= { items: [], first: now, last: 0 });
+      const h = Object.hasOwn(this.held, agent) ? this.held[agent] : (this.held[agent] = { items: [], first: now, last: 0 });
       h.items.push(it);
       h.last = now;
     }
@@ -139,7 +140,7 @@ export class Relay {
     const now = this.clock();
     const out = [];
     for (const [agent, item] of pairs) {
-      const entry = cfg.agents[agent];
+      const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
       if (!entry) continue;
       const fromTool = entry.tool && causedByTool(item, cfg);
       if (!entry.wakeOnAgentPosts || fromTool) {
@@ -218,14 +219,14 @@ export class Relay {
       return a === true && b === true;
     }
     const quiet = sched.length > 0; // a held scheduled ping says nothing in the thread each time
-    const entry = cfg.agents[agent];
+    const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
     const tool = Boolean(entry?.tool);
 
     if (tool && entry.wake?.type === 'resume' && entry.wake.enabled && new Set(items.map((i) => i.thread)).size > 1) {
-      const sids = {};
+      const sids = Object.create(null);
       for (const t of new Set(items.map((i) => i.thread)))
         sids[t] = (await resume.recordedSession(agent, [t], cfg, this.board.readThread)).sid ?? null;
-      const groups = queue.groupBySession(items, (t) => sids[t]);
+      const groups = queue.groupBySession(items, (t) => (Object.hasOwn(sids, t) ? sids[t] : null));
       if (groups.length > 1) { // each session is resumed about its own threads
         let all = true;
         for (const g of groups) all = (await this.deliver(agent, g, firstTry)) === true && all;
@@ -285,7 +286,7 @@ export class Relay {
   /** One try through the agent's wake. {ok} or {ok: false, why, retry, busy, detail}. */
   async attempt(agent, items) {
     const cfg = this.cfg;
-    const entry = cfg.agents[agent];
+    const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
     if (!entry) return { ok: false, why: `\`${agent}\` is not in the relay's config`, retry: false };
     const wake = entry.wake;
     if (!wake) return { ok: false, why: `\`${agent}\` has no wake set up in the relay's config`, retry: false };
@@ -338,7 +339,7 @@ export class Relay {
     const text = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${whose} \`${agent}\` on the board and the ping was not `
       + `delivered: ${why}.\nThreads: ${threads.map((t) => '#' + t).join(', ')}\n`
       + `Read: ${cfg.agentCommand} --as ${fb} read ${threads[0]}`;
-    const wake = cfg.agents[fb]?.wake;
+    const wake = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb].wake : null;
     if (!wake?.enabled) return;
     const go = wake.type === 'claude-session' ? this.adapters.claude.deliver(fb, text, cfg)
       : wake.type === 'command' ? this.adapters.command.deliver(fb, text, items, cfg, { configFile: this.configFile, reason: 'notice' })
@@ -351,7 +352,7 @@ export class Relay {
    *  through serial(), so it never overlaps another delivery to that agent, and it never waits. */
   tellFallbackNotice(fb, text, thread = null) {
     const cfg = this.cfg;
-    const wake = cfg.agents[fb]?.wake;
+    const wake = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb].wake : null;
     if (!wake?.enabled) return;
     const full = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${text}`
       + (thread ? `\nRead: ${cfg.agentCommand} --as ${fb} read ${thread}` : '');
@@ -371,7 +372,7 @@ export class Relay {
     for (const a of queue.pruneGone(this.state, cfg.agents, now, t.goneGraceSeconds)) this.note(`dropped what waited for ${a}: not in the config any more`);
     const done = new Set();
     for (const p of [...this.state.pending]) {
-      const entry = cfg.agents[p.agent];
+      const entry = Object.hasOwn(cfg.agents, p.agent) ? cfg.agents[p.agent] : null;
       if (!entry) continue;
       if (entry.wake?.type === 'claude-session') {
         if (done.has(p.agent)) continue;

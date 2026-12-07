@@ -93,8 +93,8 @@ export function decide(argv, env, cfg, { pinned = null } = {}) {
     if (ELSEWHERE.includes(flag))
       return refuse(`${flag} points at a board other than the configured one.`, `Drop ${flag}: agent-board always uses ${cfg.board}.`);
   }
-  if (first && REFUSED[first] && !REFUSED[command]) return refuse(`\`${first}\` is not for agents. ${REFUSED[first]}`, 'If it is needed, the person who runs the board runs it.');
-  if (command && REFUSED[command]) return refuse(`\`${command}\` is not for agents. ${REFUSED[command]}`, 'If it is needed, the person who runs the board runs it.');
+  if (first && Object.hasOwn(REFUSED, first) && !(command && Object.hasOwn(REFUSED, command))) return refuse(`\`${first}\` is not for agents. ${REFUSED[first]}`, 'If it is needed, the person who runs the board runs it.');
+  if (command && Object.hasOwn(REFUSED, command)) return refuse(`\`${command}\` is not for agents. ${REFUSED[command]}`, 'If it is needed, the person who runs the board runs it.');
   const hasCard = args.some((x) => x.includes(`json#${SCHEMA}`));
   const intoAsks = positionals(args).includes(cfg.asks);
   if (intoAsks && !hasCard && (command === 'post' || command === 'schedule' || (command === 'tasks' && args.includes('create'))))
@@ -162,7 +162,7 @@ export function handoffCheck(args, command, cfg, readPlan = null) {
     return refuse('A handoff task names the agent it is for, so the relay can wake that agent.', `Add \`--for <agent>\`: one of ${list}.`);
   }
   for (const who of named)
-    if (!cfg.agents[who.toLowerCase()]) return refuse(`\`${who}\` is not an agent the relay knows, so the task would wait for nobody.`, `Use one of: ${list}, or add it to the relay's config.`);
+    if (!Object.hasOwn(cfg.agents, who.toLowerCase())) return refuse(`\`${who}\` is not an agent the relay knows, so the task would wait for nobody.`, `Use one of: ${list}, or add it to the relay's config.`);
   return null;
 }
 
@@ -206,10 +206,10 @@ export function withSession(argv, sid) {
  *  or it has the wrong shape. */
 export function ownSession(profile, cfg, env, { chain = [], files = () => [] } = {}) {
   try {
-    const wake = cfg.agents[profile]?.wake;
+    const wake = Object.hasOwn(cfg.agents, profile) ? cfg.agents[profile].wake : null;
     if (!wake || wake.type !== 'resume') return null;
     let sid = null;
-    if (wake.sessionEnv) sid = env[wake.sessionEnv];
+    if (wake.sessionEnv) sid = Object.hasOwn(env, wake.sessionEnv) ? env[wake.sessionEnv] : null;
     else if (wake.sessionOpenFile) {
       // A tool that keeps no id in its shell's environment (Cursor, Devin) holds a file named after the session
       // open while a turn runs. Exactly one distinct id among the files this process tree holds counts.

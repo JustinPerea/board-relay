@@ -3,9 +3,37 @@
 // Pure functions over the relay's saved state.
 import { outlivesClose } from './route.mjs';
 
+export function nullMap(obj) {
+  const out = Object.create(null);
+  if (obj && typeof obj === 'object' && !Array.isArray(obj))
+    for (const [k, v] of Object.entries(obj)) out[k] = v;
+  return out;
+}
+
 export function emptyState() {
-  return { cursor: null, held: {}, inflight: [], pending: [], waking: [], webhookLast: {}, goneSince: {}, repliedAt: {},
-    agentPosts: { threads: {}, recent: [], woke: {}, hourNotice: null } };
+  return { cursor: null, held: nullMap(), inflight: [], pending: [], waking: [], webhookLast: nullMap(), goneSince: nullMap(), repliedAt: nullMap(),
+    agentPosts: { threads: nullMap(), recent: [], woke: nullMap(), hourNotice: null } };
+}
+
+export function normalizeState(raw) {
+  const base = emptyState();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  const s = { ...base, ...raw };
+  s.held = nullMap(s.held);
+  s.webhookLast = nullMap(s.webhookLast);
+  s.goneSince = nullMap(s.goneSince);
+  s.repliedAt = nullMap(s.repliedAt);
+  s.inflight = Array.isArray(s.inflight) ? s.inflight : [];
+  s.pending = Array.isArray(s.pending) ? s.pending : [];
+  s.waking = Array.isArray(s.waking) ? s.waking.map((w) => (w && typeof w === 'object' ? { ...w, before: nullMap(w.before) } : w)) : [];
+  const ap = raw.agentPosts && typeof raw.agentPosts === 'object' && !Array.isArray(raw.agentPosts) ? raw.agentPosts : {};
+  s.agentPosts = { ...base.agentPosts, ...ap, threads: nullMap(ap.threads), woke: nullMap(ap.woke),
+    recent: Array.isArray(ap.recent) ? ap.recent : [] };
+  if (s.schedules && typeof s.schedules === 'object' && !Array.isArray(s.schedules))
+    s.schedules = { instance: null, ...s.schedules, plans: nullMap(s.schedules.plans) };
+  if (s.reminders && typeof s.reminders === 'object' && !Array.isArray(s.reminders))
+    s.reminders = { day: null, ...s.reminders, sent: nullMap(s.reminders.sent), waiting: nullMap(s.reminders.waiting) };
+  return s;
 }
 
 const num = (x) => {
@@ -45,20 +73,20 @@ export function dropClosed(state, thread) {
 
 /** dropClosed() for pings still being gathered for their first send ({agent: {items, first, last}}). */
 export function dropClosedHeld(held, thread) {
-  for (const agent of Object.keys(held)) {
-    held[agent].items = held[agent].items.filter((i) => outlivesClose(i, thread));
-    if (!held[agent].items.length) delete held[agent];
+  for (const [agent, h] of Object.entries(held)) {
+    h.items = h.items.filter((i) => outlivesClose(i, thread));
+    if (!h.items.length) delete held[agent];
   }
 }
 
 /** Drop what waits for an agent that has been out of the config for goneGraceSeconds. */
 export function pruneGone(state, agents, now, graceSeconds) {
   const gone = state.goneSince;
-  for (const a of Object.keys(gone)) if (agents[a]) delete gone[a];
+  for (const a of Object.keys(gone)) if (Object.hasOwn(agents, a)) delete gone[a];
   const dropped = [];
   state.pending = state.pending.filter((p) => {
-    if (agents[p.agent]) return true;
-    gone[p.agent] ??= now;
+    if (Object.hasOwn(agents, p.agent)) return true;
+    if (!Object.hasOwn(gone, p.agent)) gone[p.agent] = now;
     if (now - gone[p.agent] >= graceSeconds * 1000) {
       dropped.push(p.agent);
       return false;

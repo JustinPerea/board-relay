@@ -109,7 +109,7 @@ async function main() {
     case 'ping': {
       const { cfg, file } = config();
       const agent = (rest[0] ?? '').toLowerCase();
-      if (!cfg.agents[agent]) { console.error(`board-relay: ${rest[0] ?? '(none)'} is not an agent in the config`); return 2; }
+      if (!Object.hasOwn(cfg.agents, agent)) { console.error(`board-relay: ${rest[0] ?? '(none)'} is not an agent in the config`); return 2; }
       const relay = new Relay(cfg, { configFile: file });
       const items = [{ thread: '0', post: null, what: 'a test ping from `board-relay ping`; nothing to read, no reply needed' }];
       if (cfg.agents[agent].wake?.type === 'resume') { console.error('board-relay: a resume wake needs a thread; reply to the tool on the board instead'); return 2; }

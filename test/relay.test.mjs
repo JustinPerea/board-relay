@@ -343,7 +343,7 @@ test('an event by the relay profile routes nowhere', async () => {
   s.board.add(postEv({ id: 5, text: 'root', by: agentBy('lead') }).message);
   const pairs = await feed(s, postEv({ id: 7, re: 5, text: 'Relay: `lead` was not pinged. @lead', by: agentBy('relay') }));
   assert.deepEqual(pairs, []);
-  assert.deepEqual(s.relay.held, {});
+  assert.deepEqual({ ...s.relay.held }, {});
 });
 
 test('a person replying to a relay post in a thread goes to the thread owner', async () => {
@@ -478,4 +478,92 @@ test('a hung delivery is given up on, and the agent\'s later pings still go out'
   clearInterval(keepAlive);
   assert.equal(s.claude.calls.length, 1);
   assert.match(s.claude.calls[0].text, /#51/);
+});
+
+// ---------------------------------------------------------------- names matching Object.prototype properties
+
+const PROTO_NAMES = ['constructor', 'toString', 'hasOwnProperty', '__proto__'];
+
+test('onEvent and holding treat Object.prototype property names as unconfigured without throwing or dropping other pings', async () => {
+  for (const name of PROTO_NAMES) {
+    const s = setup({ agents: { ...baseAgents(), eager: { tool: true, wakeOnAgentPosts: true, wake: { type: 'webhook', url: 'https://example.com/e' } } } });
+    s.claude.up = true;
+
+    // 1. person mentions an Object.prototype name alongside a real agent; real agent still gets pinged
+    await feed(s, postEv({ id: 10, text: `@${name} @lead look` }));
+    await s.relay.flushHeld(true);
+    assert.deepEqual(s.claude.calls.map((c) => c.agent), ['lead'], `mention ${name}`);
+
+    // 2. from= label set to an Object.prototype name does not throw or route to it
+    s.board.add(postEv({ id: 11, text: 'root', by: agentBy('scribe'), labels: { from: name } }).message);
+    const fromPairs = await feed(s, postEv({ id: 12, re: 11, text: 'any update' }));
+    assert.deepEqual(fromPairs, [], `from=${name}`);
+
+    // 3. agent post authored under an Object.prototype name wakes nobody (including opted-in tools)
+    const byProto = await feed(s, postEv({ id: 13, text: '@lead @scribe @eager wake up', by: agentBy(name) }));
+    assert.deepEqual(byProto, [], `agent post by ${name}`);
+    assert.equal(s.webhook.calls.length, 0, `no tool wake for ${name}`);
+
+    // 4. handoff reaching onEvent's holding step with an Object.prototype name alongside a real agent
+    s.board.waitingOn = async () => [['15', name], ['16', 'lead']];
+    await assert.doesNotReject(() => feed(s, taskEv('task.failed', { id: 14, by: 'hook', forAgent: 'scribe' })));
+    assert.equal(Object.getPrototypeOf(s.relay.held), null);
+    assert.equal(({}).items, undefined, `Object.prototype untouched after ${name}`);
+    await s.relay.flushHeld(true);
+    assert.deepEqual(s.command.calls.map((c) => c.agent), ['scribe'], `scribe still pinged alongside ${name}`);
+    assert.equal(s.claude.calls.filter((c) => c.agent === 'lead').length, 2, `lead still pinged alongside ${name}`);
+    assert.equal(s.relay.state.pending.length, 0, `${name} is not queued in pending`);
+    const protoReply = s.board.rec.replies.find((r) => r.text.includes(`\`${name}\``));
+    assert.ok(protoReply && /is not in the relay's config/.test(protoReply.text), `unconfigured reply for ${name}`);
+  }
+});
+
+test('board-relay ping refuses Object.prototype property names as unconfigured', () => {
+  const dir = tmp();
+  const file = path.join(dir, 'board-relay.json');
+  fs.writeFileSync(file, JSON.stringify({ agents: { scribe: { wake: { type: 'command', argv: ['node', '-e', '0'] } } } }));
+  const bin = path.resolve('bin/board-relay.mjs');
+  for (const name of PROTO_NAMES) {
+    const r = spawnSync(process.execPath, [bin, '--config', file, 'ping', name], { encoding: 'utf8' });
+    assert.equal(r.status, 2, `ping ${name}`);
+    assert.match(r.stderr, /is not an agent in the config/, `ping ${name}`);
+  }
+});
+
+test('loaded state from disk normalizes maps to null-prototype objects and stays safe for Object.prototype names', async () => {
+  const s = setup();
+  s.claude.up = true;
+  fs.mkdirSync(s.cfg.stateDir, { recursive: true });
+  const disk = {
+    cursor: '5',
+    held: { lead: { items: [{ thread: '1', post: '1', what: 'new post' }], first: 0, last: 0 } },
+    inflight: [{ id: 'f1', agent: 'constructor', items: [{ thread: '2', post: null, what: 'task' }] }],
+    pending: [],
+    waking: [{ agent: 'lead', pid: 1, threads: ['1'], before: { 1: 1 } }],
+    webhookLast: { hook: 100 },
+    goneSince: {},
+    repliedAt: { 1: 100 },
+    schedules: { instance: 'x', plans: {} },
+    reminders: { day: '2026-12-03', sent: {}, waiting: {} },
+  };
+  fs.writeFileSync(s.relay.statePath, JSON.stringify(disk));
+  const st = s.relay.load();
+  for (const map of [st.held, st.webhookLast, st.goneSince, st.repliedAt, st.agentPosts.threads, st.agentPosts.woke,
+    st.schedules.plans, st.reminders.sent, st.reminders.waiting, st.waking[0].before]) {
+    assert.equal(Object.getPrototypeOf(map), null);
+  }
+  await s.relay.flushHeld(true);
+  assert.deepEqual(s.claude.calls.map((c) => c.agent), ['lead']);
+  assert.ok(s.board.rec.replies.some((r) => r.text.includes('`constructor` is not in the relay\'s config')));
+});
+
+test('normalize rejects Object.prototype property names for fallback and settings keys', () => {
+  const base = tmp();
+  for (const name of PROTO_NAMES) {
+    assert.throws(() => normalize({ agents: baseAgents(), fallback: name }, base), ConfigError);
+  }
+  assert.throws(() => normalize({ timing: { constructor: 5 } }, base), ConfigError);
+  assert.throws(() => normalize({ agentPosts: { toString: 5 } }, base), ConfigError);
+  assert.throws(() => normalize({ reminders: { constructor: {} } }, base), ConfigError);
+  assert.throws(() => normalize({ reminders: { answeredCards: { constructor: true } } }, base), ConfigError);
 });

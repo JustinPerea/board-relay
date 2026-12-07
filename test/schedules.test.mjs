@@ -843,3 +843,15 @@ test('messageNotFound: the board\'s reason code, as JSON on either stream or as 
   assert.equal(messageNotFound({ code: 1, stderr: 'ECONNREFUSED 127.0.0.1:4100', stdout: '' }), false);
   assert.equal(messageNotFound({ code: -1, stderr: 'a message_not_foundish word', stdout: '' }), false);
 });
+
+test('a schedule authored under an Object.prototype property name is reported as unknown, never remade', async () => {
+  for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+    const s = setup();
+    const old = s.board.add({ re: '7', by: { profile: name }, text: SECRET });
+    await restarted(s);
+    await drive(s, 2);
+    assert.equal(s.relay.state.schedules.plans[old.id].why, 'unknown', `why for ${name}`);
+    assert.equal(s.board.runs.filter((r) => r.args[0] === 'schedule').length, 0, `no remake for ${name}`);
+    noSecret(s);
+  }
+});

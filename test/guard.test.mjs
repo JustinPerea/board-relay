@@ -72,6 +72,13 @@ test('handoff tasks must name an agent the relay knows', () => {
   assert.equal(check(['--as', 'lead', 'tasks', 'create', 'handoffs', '--file', 'p.json'], [{ text: 'a', for: 'scribe' }]), null);
   // decide() can't read the plan file, so it leaves the plan to the caller instead of refusing it
   assert.equal(refused(['--as', 'lead', 'tasks', 'create', 'handoffs', '--file', 'p.json']), null);
+  for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+    assert.match(check(['--as', 'lead', 'tasks', 'create', 'handoffs', 'do it', '--for', name]), /is not an agent/, `handoff --for ${name}`);
+    assert.match(check(['--as', 'lead', 'tasks', 'assign', '12', name]), /is not an agent/, `handoff assign ${name}`);
+    assert.match(check(['--as', 'lead', 'tasks', 'create', 'handoffs', '--file', 'p.json'], [{ text: 'a', for: name }]), /is not an agent/, `handoff plan ${name}`);
+    assert.equal(refused(['--as', 'scribe', name]), null, `decide does not treat ${name} as a refused command`);
+    assert.equal(ownSession(name, cfg, {}), null, `ownSession ${name}`);
+  }
 });
 
 test('a caller can\'t set the session label; the tool\'s own is added from its environment', () => {

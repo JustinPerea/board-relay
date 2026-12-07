@@ -21,14 +21,15 @@ export function webhookHeaders(agent, wake, uid = process.getuid?.()) {
 
 /** {ok} or {ok: false, why, busy, transient}. busy/transient: try again later. */
 export async function deliver(agent, items, prompt, cfg, state, { now = Date.now(), fetchImpl = fetch } = {}) {
-  const wake = cfg.agents[agent].wake;
+  const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
+  if (!wake) return { ok: false, why: `\`${agent}\` is not in the relay's config` };
   const url = new URL(wake.url);
   if (url.protocol !== 'https:' && !(cfg.allowLocalWebhook && url.hostname === '127.0.0.1'))
     return { ok: false, why: `\`${agent}\`'s webhook url is not https` };
   const { headers, why } = webhookHeaders(agent, wake);
   if (why) return { ok: false, why };
   const cooldown = (wake.cooldownSeconds ?? 120) * 1000;
-  const since = now - (state.webhookLast[agent] ?? 0);
+  const since = now - (Object.hasOwn(state.webhookLast, agent) ? state.webhookLast[agent] : 0);
   if (since < cooldown) return { ok: false, why: `\`${agent}\`'s webhook was called ${Math.round(since / 1000)} s ago`, busy: true, transient: true };
   const body = JSON.stringify({ source: 'board-relay', agent, threads: [...new Set(items.map((i) => i.thread))],
     posts: items.map((i) => i.post).filter(Boolean), prompt });

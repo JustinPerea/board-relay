@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize } from '../src/config.mjs';
-import { mentions, route, routeHandoff, routeSchedule, causedByTool } from '../src/route.mjs';
+import { mentions, route, routeAgentPost, routeHandoff, routeSchedule, causedByTool } from '../src/route.mjs';
 import { pingText } from '../src/ping.mjs';
 
 const cfg = normalize({
@@ -173,4 +173,64 @@ test('a scheduled ping says the board can\'t show who scheduled it, and never sa
   assert.match(text, /scheduled under your profile/);
   assert.match(text, /can't show who scheduled it/);
   assert.doesNotMatch(text, /do what it says/);
+});
+
+const PROTO_NAMES = ['constructor', 'toString', 'hasOwnProperty', '__proto__'];
+
+test('names matching Object.prototype properties are treated as unconfigured across routing helpers', () => {
+  const noFb = normalize({ owner: 'Ada', agents: { scribe: { wake: { type: 'command', argv: ['true'] } }, codex: { tool: true } } }, '/tmp');
+  const plainAgents = { scribe: { name: 'scribe', tool: false } };
+
+  for (const name of PROTO_NAMES) {
+    assert.deepEqual(mentions(`hi @${name} @[local:user:ada+${name}] and @scribe`, cfg.agents), ['scribe'], `mentions cfg ${name}`);
+    assert.deepEqual(mentions(`hi @${name} and @scribe`, plainAgents), ['scribe'], `mentions plain ${name}`);
+    assert.deepEqual(mentions(`hi @${name}`, cfg.agents), [], `mentions alone ${name}`);
+
+    // route(): mentions, replyTo author, from= owner, and event type
+    const mBoth = post(1, person, { text: `@${name} @scribe check` });
+    assert.deepEqual(route(ev('message.posted', mBoth), { 1: mBoth }, cfg)[0], ['scribe'], `route mention ${name}`);
+    const mOnly = post(2, person, { text: `@${name} check` });
+    assert.deepEqual(route(ev('message.posted', mOnly), { 2: mOnly }, noFb), [null, null], `route no fallback ${name}`);
+    assert.deepEqual(route(ev('message.posted', mOnly), { 2: mOnly }, cfg)[0], ['lead'], `route fallback ${name}`);
+    const rootOwned = post(3, as('scribe'));
+    const byProto = post(4, as(name), { re: '3' });
+    const replyToProto = post(5, person, { re: '3', replyTo: '4', text: 'thanks' });
+    assert.deepEqual(route(ev('message.posted', replyToProto), { 3: rootOwned, 4: byProto, 5: replyToProto }, cfg)[0], ['scribe'], `route replyTo ${name}`);
+    const rootFrom = post(6, as('scribe'), { labels: { from: name } });
+    const replyFrom = post(7, person, { re: '6', text: 'update?' });
+    assert.deepEqual(route(ev('message.posted', replyFrom), { 6: rootFrom, 7: replyFrom }, noFb), [null, null], `route from= ${name}`);
+    assert.deepEqual(route(ev(name, post(8, person)), { 8: post(8, person) }, cfg), [null, null], `route event type ${name}`);
+    const badReply = post(9, person, { re: '3', replyTo: name, text: 'hi' });
+    assert.deepEqual(route(ev('message.posted', badReply), { 3: rootOwned, 9: badReply }, cfg)[0], ['scribe'], `route replyTo id ${name}`);
+
+    // routeAgentPost(): as author, as mention, as replied-to author, as thread owner
+    const fromProto = post(10, as(name), { text: '@scribe @codex ping' });
+    assert.deepEqual(routeAgentPost(ev('message.posted', fromProto), { 10: fromProto }, cfg), [], `routeAgentPost author ${name}`);
+    const toBoth = post(11, as('lead'), { text: `@${name} @scribe look` });
+    assert.deepEqual(routeAgentPost(ev('message.posted', toBoth), { 11: toBoth }, cfg).map(([a]) => a), ['scribe'], `routeAgentPost mention ${name}`);
+    const agentReply = post(12, as('lead'), { re: '3', replyTo: '4', text: 'noted' });
+    assert.deepEqual(routeAgentPost(ev('message.posted', agentReply), { 3: rootOwned, 4: byProto, 12: agentReply }, cfg).map(([a]) => a), ['scribe'], `routeAgentPost reply ${name}`);
+    const agentInFrom = post(13, as('lead'), { re: '6', text: 'noted' });
+    assert.deepEqual(routeAgentPost(ev('message.posted', agentInFrom), { 6: rootFrom, 13: agentInFrom }, cfg), [], `routeAgentPost from= ${name}`);
+
+    // routeHandoff(): never throws, treats name like any unconfigured name, still routes configured agents
+    const ht = task(20, name, 'scribe');
+    const failed = routeHandoff(ev('task.failed', ht, { id: '20', by: as('builder') }), [['21', name], ['22', 'lead']], cfg);
+    assert.ok(failed.some(([a]) => a === 'scribe'), `routeHandoff keeps scribe for ${name}`);
+    assert.ok(failed.some(([a]) => a === 'lead'), `routeHandoff keeps lead for ${name}`);
+    const htFor = task(23, 'lead', name);
+    const created = routeHandoff(ev('task.created', htFor, { id: '23', for: `local:user:ada+${name}`, by: as('lead') }), [], cfg);
+    const ghostTask = task(23, 'lead', 'ghost');
+    const ghostCreated = routeHandoff(ev('task.created', ghostTask, { id: '23', for: 'local:user:ada+ghost', by: as('lead') }), [], cfg);
+    if (name === '__proto__') assert.deepEqual(created, [], 'routeHandoff skips invalid profile __proto__');
+    else assert.deepEqual(created.map(([a]) => a), ghostCreated.map(([a]) => (a === 'ghost' ? name.toLowerCase() : a)), `routeHandoff matches unconfigured name for ${name}`);
+
+    // routeSchedule(): never routes scheduled posts for unconfigured names
+    const sp = post(30, as(name), { schedule: { id: 's1', n: 0 } });
+    assert.deepEqual(routeSchedule(ev('message.posted', sp), cfg), [], `routeSchedule ${name}`);
+
+    // causedByTool(): false for unconfigured names, even with a plain agents object
+    assert.equal(causedByTool({ who: name }, cfg), false, `causedByTool cfg ${name}`);
+    assert.equal(causedByTool({ who: name }, { agents: plainAgents }), false, `causedByTool plain ${name}`);
+  }
 });

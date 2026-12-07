@@ -355,7 +355,7 @@ for (const [name, from, to, sentAt] of [
 // ---------------------------------------------------------------- a reminder that does not go out
 
 const awayClaude = (s) => { s.claude.result = { ok: false, why: '`lead` has no live session right now' }; };
-const waiting = (s) => s.relay.state.reminders.waiting;
+const waiting = (s) => ({ ...s.relay.state.reminders.waiting });
 
 test('a reminder that could not be delivered waits and is retried every retrySeconds', async () => {
   const s = setup();

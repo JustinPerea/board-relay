@@ -154,7 +154,7 @@ test('limits: prune forgets ended cooldowns, the last hour, and threads quiet fo
   limits.admit(st, 'scribe', it(1, 'lead'), L, 0);
   limits.sent(st, 'scribe', [it(1, 'lead')], 0);
   limits.prune(st, L, 61_000);
-  assert.deepEqual(st.woke, {});
+  assert.deepEqual({ ...st.woke }, {});
   assert.equal(st.recent.length, 1);
   limits.prune(st, L, 7 * 24 * 3600 * 1000);
   assert.deepEqual(st, limits.emptyLimits());

@@ -27,7 +27,8 @@ export function commandEnv(agent, items, cfg, configFile, env = process.env, rea
 }
 
 export function deliver(agent, text, items, cfg, { configFile, env, reason } = {}) {
-  const wake = cfg.agents[agent].wake;
+  const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
+  if (!wake) return Promise.resolve({ ok: false, why: `\`${agent}\` is not in the relay's config` });
   const timeoutMs = (wake.timeoutSeconds ?? 120) * 1000;
   return new Promise((resolve) => {
     let out = '';
