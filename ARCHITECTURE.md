@@ -15,7 +15,7 @@ src/relay.mjs     Relay            one event at a time: route → hold → deliv
    ├─ src/limits.mjs               pure: the limits on agents waking agents (per thread, per hour, cooldown)
    ├─ src/vb.mjs                   runs the installed vb CLI against the configured board, as `relay`
    └─ src/wake/*.mjs               how to reach one agent: command, claude-session, resume, webhook
-src/guard.mjs + bin/agent-board.mjs     the rules agents post under; decision cards; a tool's session label
+src/guard.mjs + bin/agent-board.mjs     flag, profile and label guard matching vb's parser; decision cards; a tool's session label
 src/proc.mjs                       stopping process groups; the process tree and open files (ps, or lsof)
 src/theme/                         page.js appended to the inspector bundle by apply.mjs
 src/config.mjs                     board-relay.json → a checked config; the only place a board's details live

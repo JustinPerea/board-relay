@@ -27,7 +27,7 @@ const freePort = () => new Promise((resolve) => {
 });
 
 const agent = (as, args) => spawnSync(process.execPath, [join(root, 'bin/agent-board.mjs'), '--as', as, ...args],
-  { encoding: 'utf8', timeout: 60000, env: { ...process.env, BOARD_RELAY_CONFIG: file } });
+  { encoding: 'utf8', timeout: 60000, env: { ...process.env, BOARD_RELAY_CONFIG: file, BOARD_PROFILE: '' } });
 
 async function until(what, fn, ms = 40000) {
   const end = Date.now() + ms;
