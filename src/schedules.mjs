@@ -36,7 +36,7 @@ export const instanceStart = (expiresAt) => {
   return Number.isFinite(t) ? t - INSTANCE_LIFETIME_MS : null;
 };
 
-const state = (relay) => (relay.state.schedules ??= { instance: null, plans: {} });
+const state = (relay) => (relay.state.schedules ??= { instance: null, plans: Object.create(null) });
 const sched = (relay) => (relay.sched ??= { busy: false, flag: true });
 const num = (id) => Number(String(id).slice(1));
 const json = (r) => { try { return r.code === 0 ? JSON.parse(r.stdout) : null; } catch { return null; } };
@@ -116,7 +116,7 @@ export function lostLine(rec, why, whenText) {
 export function asksWhy(rec, why, whenText, cfg) {
   const profile = rec.by?.profile;
   const whom = why === 'person' ? cfg.owner : validProfile(profile) ? `\`${profile}\`` : 'an unnamed profile';
-  const reason = {
+  const reasons = Object.assign(Object.create(null), {
     person: `it is ${cfg.owner}'s own schedule`,
     unknown: validProfile(profile) ? `\`${profile}\` is not an agent in the relay's config` : 'its profile is not an agent in the relay\'s config',
     attachment: 'its attachment could not be downloaded again',
@@ -125,7 +125,8 @@ export function asksWhy(rec, why, whenText, cfg) {
     unconfigured: validProfile(profile) ? `\`${profile}\` is no longer an agent in the relay's config` : 'its profile is no longer an agent in the relay\'s config',
     failed: 'the board refused the new schedule',
     ended: 'its remaining sends fell while the board was down',
-  }[why];
+  });
+  const reason = Object.hasOwn(reasons, why) ? reasons[why] : '';
   return `schedule ${rec.id} (${whenText}) by ${whom} in \`${cfg.asks}\` after the board restarted (${reason}); `
     + `the relay posts nothing in \`${cfg.asks}\`, which holds only decision cards`;
 }
@@ -240,10 +241,10 @@ async function reconcile(relay, expiresAt) {
       && (r.re == null || ID_RE.test(String(r.re))))
     .sort((a, b) => num(a.id) - num(b.id));
   for (const rec of lost) {
-    if (st.plans[rec.id]) continue; // reported once, ever; a plan still under way keeps its place
+    if (Object.hasOwn(st.plans, rec.id)) continue; // reported once, ever; a plan still under way keeps its place
     const profile = rec.by?.profile;
     const person = profile == null || profile === '';
-    const agent = validProfile(profile) && relay.cfg.agents[profile.toLowerCase()];
+    const agent = validProfile(profile) && Object.hasOwn(relay.cfg.agents, profile.toLowerCase());
     // A remade schedule is the relay's own write, under the relay's access. The record keeps its maker's principal
     // (`by.principal`; the board does not show a stored `can`), so only a schedule whose principal is the relay's own
     // is remade. When either side shows no principal there is nothing to prove that, so it is reported (fail closed).
@@ -265,8 +266,7 @@ async function reconcile(relay, expiresAt) {
 async function advance(relay) {
   const st = state(relay);
   let settled = true;
-  for (const id of Object.keys(st.plans).sort((a, b) => num(a) - num(b))) {
-    const plan = st.plans[id];
+  for (const [id, plan] of Object.entries(st.plans).sort(([a], [b]) => num(a) - num(b))) {
     if (plan.phase === 'done') continue;
     try {
       if (!(await step(relay, id, plan))) settled = false;
@@ -341,7 +341,7 @@ async function cancelPhase(relay, id, plan) {
     // Gone means the board said so: a read that succeeded without the root, or answered message_not_found. A read
     // that failed for any other reason (the board is flapping after its restart) is tried again, never counted.
     const t = await relay.board.readThread(rec.re);
-    if (t.gone || (t.ok && !t.messages?.[String(rec.re)])) {
+    if (t.gone || (t.ok && !(t.messages && Object.hasOwn(t.messages, String(rec.re))))) {
       relay.note(`schedule ${id} not remade: its thread #${rec.re} is gone`);
       plan.keep = true;
       finish(relay, plan, 'gone');
@@ -375,8 +375,8 @@ async function cancelPhase(relay, id, plan) {
 
 /** The attachments downloaded into a private folder: {dir, paths}, null when there are none, false when one fails. */
 async function attachmentsOf(relay, rec) {
-  const held = (sched(relay).files ??= {});
-  if (held[rec.id]) return held[rec.id];
+  const held = (sched(relay).files ??= Object.create(null));
+  if (Object.hasOwn(held, rec.id)) return held[rec.id];
   const atts = Array.isArray(rec.attachments) ? rec.attachments : [];
   if (!atts.length) return null;
   const total = atts.reduce((a, x) => a + (Number(x?.size) || 0), 0);
@@ -393,13 +393,14 @@ async function attachmentsOf(relay, rec) {
     if (r.code !== 0) { fs.rmSync(dir, { recursive: true, force: true }); return false; }
     paths.push(file);
   }
-  held[rec.id] = { dir, paths };
-  return held[rec.id];
+  const entry = { dir, paths };
+  held[rec.id] = entry;
+  return entry;
 }
 
 function dropFiles(relay, id) {
   const held = sched(relay).files;
-  if (!held?.[id]) return;
+  if (!held || !Object.hasOwn(held, id)) return;
   fs.rmSync(held[id].dir, { recursive: true, force: true });
   delete held[id];
 }
@@ -420,7 +421,7 @@ async function createPhase(relay, id, plan) {
   if (old.state === 'pending') { plan.phase = 'cancel'; return false; } // not canceled: never create yet
   if (!byRelay(relay, old)) return ownerCanceled(relay, id, plan);
   const profile = old.by?.profile;
-  if (!validProfile(profile) || !relay.cfg.agents[profile.toLowerCase()]) {
+  if (!validProfile(profile) || !Object.hasOwn(relay.cfg.agents, profile.toLowerCase())) {
     relay.note(`schedule ${id} not remade: its profile is no longer an agent in the config`);
     return endsReported(relay, id, plan, 'unconfigured');
   }
@@ -475,7 +476,8 @@ async function createPhase(relay, id, plan) {
 async function channelOf(relay, rec) {
   if (rec.re != null) {
     const t = await relay.board.readThread(rec.re);
-    return t.messages?.[String(rec.re)]?.channel || rec.channel || null;
+    const root = String(rec.re);
+    return (t.messages && Object.hasOwn(t.messages, root) ? t.messages[root]?.channel : null) || rec.channel || null;
   }
   return rec.channel || null;
 }
@@ -504,7 +506,7 @@ async function tell(relay, rec, why, whenText) {
   const channel = await channelOf(relay, rec);
   if (isAsks(relay, channel)) {
     const fb = cfg.fallback;
-    const wake = fb && cfg.agents[fb]?.wake;
+    const wake = fb && Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb].wake : null;
     const can = wake?.enabled && ['claude-session', 'command'].includes(wake.type);
     if (!can) {
       relay.note(`schedule ${rec.id} not reported in the asks channel; no fallback that can be told`);

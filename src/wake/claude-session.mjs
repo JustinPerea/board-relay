@@ -50,7 +50,7 @@ export function liveSessions(dirs) {
  * alone would hand one agent's ping to the other. Pure apart from `sessions`.
  */
 export function findSession(agent, cfg, sessions) {
-  const wake = cfg.agents[agent]?.wake ?? {};
+  const wake = (Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null) ?? {};
   const named = wake.name ? sessions.filter((s) => s.name.toLowerCase() === wake.name.toLowerCase()) : [];
   if (named.length === 1) return { address: named[0].address };
   const cwd = (wake.cwd ?? '').replace(/\/$/, '');
@@ -102,7 +102,8 @@ export function sendMessage(address, text, { wake = {}, cwd, env = process.env, 
 }
 
 export async function deliver(agent, text, cfg, { sessions, send = sendMessage } = {}) {
-  const wake = cfg.agents[agent].wake;
+  const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
+  if (!wake) return { ok: false, why: `\`${agent}\` is not in the relay's config` };
   const list = sessions ?? liveSessions([...defaultConfigDirs(), ...(wake.configDirs ?? [])]);
   const found = findSession(agent, cfg, list);
   if (!found.address) return { ok: false, why: found.why, away: true };
@@ -113,7 +114,8 @@ export async function deliver(agent, text, cfg, { sessions, send = sendMessage }
 
 /** True when the agent's session can be found right now (the retry pass asks this before sending). */
 export function reachable(agent, cfg, sessions) {
-  const wake = cfg.agents[agent].wake;
+  const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
+  if (!wake) return false;
   const list = sessions ?? liveSessions([...defaultConfigDirs(), ...(wake.configDirs ?? [])]);
   return Boolean(findSession(agent, cfg, list).address);
 }

@@ -78,7 +78,7 @@ export function relayBoard(cfg) {
    *  (`message_not_found`), which is the only failed read that says the thread is deleted. */
   async function readThread(rootId) {
     const r = await run(['read', String(rootId), '--json']);
-    const messages = {};
+    const messages = Object.create(null);
     if (r.code !== 0) return messageNotFound(r) ? { messages, ok: false, gone: true } : { messages, ok: false };
     const walk = (o) => {
       if (Array.isArray(o)) o.forEach(walk);

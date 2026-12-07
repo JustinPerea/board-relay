@@ -22,7 +22,8 @@ const num = (x) => {
 /** {sid} or {why, transient}. The newest post by the agent, in the given threads, that carries a session label of
  *  the right shape. read(thread) -> {messages, ok}. */
 export async function recordedSession(agent, threads, cfg, read) {
-  const pattern = cfg.agents[agent].wake.sessionPattern;
+  const pattern = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake?.sessionPattern : null;
+  if (!pattern) return { why: `\`${agent}\` is not in the relay's config` };
   let best = null;
   let failed = false;
   for (const t of threads) {
@@ -68,7 +69,8 @@ export function wakeEnv(env, passEnv = []) {
 }
 
 export async function startWake(agent, sid, items, prompt, cfg, { read, configFile, env = process.env, running }) {
-  const wake = cfg.agents[agent].wake;
+  const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
+  if (!wake) throw new Error(`\`${agent}\` is not in the relay's config`);
   const { argv, stdin } = wakeArgv(wake, sid, prompt);
   const dir = join(cfg.stateDir, 'wakes');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -78,7 +80,7 @@ export async function startWake(agent, sid, items, prompt, cfg, { read, configFi
   // A thread the wake was about only for the daily reminder: the agent is asked to close the card, which posts no
   // reply, so a wake that ends without one there is not news for the card's thread (owner's decision, IN-02).
   const quiet = threads.filter((t) => items.every((i) => String(i.thread) !== t || i.kind === 'reminder'));
-  const before = {};
+  const before = Object.create(null);
   for (const t of threads) before[t] = lastId((await read(t)).messages);
   const fd = openSync(log, 'w', 0o600);
   // the tool's own environment minus anything that would point vb elsewhere or lend it another identity
@@ -113,8 +115,9 @@ export function wakeAlive(rec, running) {
 export async function wakeAnswered(rec, read) {
   for (const t of rec.threads) {
     const { messages } = await read(t);
+    const prev = rec.before && Object.hasOwn(rec.before, t) ? rec.before[t] : 0;
     for (const [id, m] of Object.entries(messages))
-      if (num(id) > (rec.before[t] ?? 0) && String(m.by?.profile ?? '').toLowerCase() === rec.agent) return true;
+      if (num(id) > prev && String(m.by?.profile ?? '').toLowerCase() === rec.agent) return true;
   }
   return false;
 }

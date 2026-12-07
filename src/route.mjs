@@ -6,10 +6,10 @@ const MENTION_ID = /@\[local:user:[^\]\s+]+\+([A-Za-z][A-Za-z0-9-]*)\]/g;
 const MENTION_HANDLE = /(?<![\w/])@(?:[a-z0-9._-]+\/)?([A-Za-z][A-Za-z0-9-]*)/g;
 
 export const CLOSING = ['task.completed', 'task.failed', 'task.canceled'];
-const TASK_WORDS = {
+const TASK_WORDS = Object.assign(Object.create(null), {
   'task.unblocked': 'unblocked', 'task.completed': 'completed', 'task.canceled': 'canceled',
   'task.failed': 'marked failed', 'task.reopened': 'reopened', 'task.assigned': 'reassigned',
-};
+});
 
 /** Agents named in a text, in order: the board's stored form and a typed @handle. */
 export function mentions(text, agents) {
@@ -17,7 +17,7 @@ export function mentions(text, agents) {
   for (const rx of [MENTION_ID, MENTION_HANDLE]) {
     for (const m of String(text ?? '').matchAll(rx)) {
       const name = m[1].toLowerCase();
-      if (agents[name] && !found.includes(name)) found.push(name);
+      if (Object.hasOwn(agents, name) && !found.includes(name)) found.push(name);
     }
   }
   return found;
@@ -48,18 +48,20 @@ export function route(event, thread, cfg) {
   const msg = event?.message ?? {};
   const payload = event?.payload ?? {};
   const rootId = String(msg.re ?? msg.id ?? '');
-  const root = thread[rootId] ?? (msg.re ? {} : msg);
+  const root = Object.hasOwn(thread, rootId) ? thread[rootId] : (msg.re ? {} : msg);
   // The from= label is board text anyone can write: it names an owner only when it names a configured agent.
-  const owner = cfg.agents[ownerOf(root)] ? ownerOf(root) : '';
+  const maybeOwner = ownerOf(root);
+  const owner = Object.hasOwn(cfg.agents, maybeOwner) ? maybeOwner : '';
   if (!ID_RE.test(rootId)) return [null, null];
 
   if (kind === 'message.posted' || kind === 'message.edited') {
     if (!ID_RE.test(String(msg.id))) return [null, null];
     if (!isPerson(msg.by) || msg.deleted) return [null, null];
     const targets = [];
-    const replied = thread[String(msg.replyTo ?? '')];
+    const replyId = String(msg.replyTo ?? '');
+    const replied = Object.hasOwn(thread, replyId) ? thread[replyId] : null;
     // a reply to a post by a profile that is not an agent (the relay's own lines, say) goes on to the owner
-    if (replied && cfg.agents[profile(replied.by)]) targets.push(profile(replied.by));
+    if (replied && Object.hasOwn(cfg.agents, profile(replied.by))) targets.push(profile(replied.by));
     for (const name of mentions(msg.text, cfg.agents)) if (!targets.includes(name)) targets.push(name);
     if (!targets.length && msg.re && owner && owner !== cfg.relay) targets.push(owner);
     if (!targets.length && cfg.fallback) targets.push(cfg.fallback);
@@ -68,7 +70,7 @@ export function route(event, thread, cfg) {
     return [targets, { thread: rootId, post: String(msg.id), what }];
   }
 
-  if (TASK_WORDS[kind]) {
+  if (Object.hasOwn(TASK_WORDS, kind)) {
     if (!isPerson(payload.by)) return [null, null];
     const target = owner && owner !== cfg.relay ? owner : cfg.fallback;
     if (!target) return [null, null];
@@ -151,18 +153,19 @@ export function routeAgentPost(event, thread, cfg) {
   if (event?.type !== 'message.posted' || !cfg.agentPosts?.enabled) return [];
   const msg = event.message ?? {};
   const author = profile(msg.by);
-  if (!cfg.agents[author] || author === cfg.relay || isPerson(msg.by)) return [];
+  if (!Object.hasOwn(cfg.agents, author) || author === cfg.relay || isPerson(msg.by)) return [];
   if (msg.deleted || msg.schedule || event.payload?.schedule) return [];
   const rootId = String(msg.re ?? msg.id ?? '');
   if (!ID_RE.test(String(msg.id ?? '')) || !ID_RE.test(rootId)) return [];
   if (msg.re == null && (cfg.handoffs.includes(msg.channel) || msg.channel === cfg.asks)) return [];
-  const root = thread[rootId] ?? (msg.re ? {} : msg);
+  const root = Object.hasOwn(thread, rootId) ? thread[rootId] : (msg.re ? {} : msg);
   const out = [];
   const add = (target, what) => {
-    if (!cfg.agents[target] || target === author || target === cfg.relay || out.some(([t]) => t === target)) return;
+    if (!Object.hasOwn(cfg.agents, target) || target === author || target === cfg.relay || out.some(([t]) => t === target)) return;
     out.push([target, { thread: rootId, post: String(msg.id), what, who: author, kind: 'agent' }]);
   };
-  const replied = msg.replyTo != null ? thread[String(msg.replyTo)] : null;
+  const replyId = msg.replyTo != null ? String(msg.replyTo) : null;
+  const replied = replyId !== null && Object.hasOwn(thread, replyId) ? thread[replyId] : null;
   if (replied) add(profile(replied.by), `\`${author}\` replied to your post #${msg.replyTo}`);
   for (const name of mentions(msg.text, cfg.agents)) add(name, `\`${author}\` mentioned you`);
   if (!out.length && msg.re != null && !root.task) add(ownerOf(root), `\`${author}\` replied in your thread`);
@@ -181,7 +184,7 @@ export function routeSchedule(event, cfg) {
   const agent = profile(msg.by);
   if (!sched || typeof sched !== 'object' || !agent || msg.deleted || !ID_RE.test(String(msg.id ?? ''))) return [];
   if (msg.re != null && !ID_RE.test(String(msg.re))) return [];
-  const entry = cfg.agents[agent];
+  const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
   if (!entry || entry.tool) return [];
   return [[agent, { thread: String(msg.re ?? msg.id), post: String(msg.id), what: 'scheduled', kind: 'schedule',
     schedule: SCHEDULE_RE.test(String(sched.id)) ? String(sched.id) : '?', n: Number.isInteger(sched.n) ? sched.n : null }]];
@@ -199,5 +202,6 @@ export function outlivesClose(item, thread) {
 
 /** True when the item was caused by a tool (a profile marked tool: true). */
 export function causedByTool(item, cfg) {
-  return Boolean(item.who && cfg.agents[String(item.who).toLowerCase()]?.tool && !item.byPerson);
+  const who = item.who ? String(item.who).toLowerCase() : '';
+  return Boolean(who && Object.hasOwn(cfg.agents, who) && cfg.agents[who].tool && !item.byPerson);
 }

@@ -37,7 +37,7 @@ test('what waits for an agent removed from the config goes only after the grace 
   assert.equal(s.pending.length, 1);
   assert.deepEqual(q.pruneGone(s, {}, 1000 + 600 * 1000, 600), ['gone']);
   assert.equal(s.pending.length, 0);
-  assert.deepEqual(s.goneSince, {});
+  assert.deepEqual({ ...s.goneSince }, {});
 });
 
 test('an agent that comes back into the config before the grace period keeps its pings', () => {
@@ -81,4 +81,13 @@ test('waitingLines: one line per agent, oldest first', () => {
   const lines = q.waitingLines(s, 2 * 3600000, 120);
   assert.match(lines[0], /^lead: 2 waiting, oldest 2 h, threads #1, #2 \(has no live session right now\)$/);
   assert.match(lines[1], /^scribe: 1 waiting, oldest 1 h/);
+});
+
+test('pruneGone treats Object.prototype property names as unconfigured even with a plain agents object', () => {
+  const s = q.emptyState();
+  for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) q.enqueue(s, name, [item(1)], 'away', 0);
+  assert.deepEqual(q.pruneGone(s, {}, 1000, 600), []);
+  assert.equal(s.pending.length, 4);
+  assert.deepEqual(q.pruneGone(s, {}, 1000 + 600 * 1000, 600).sort(), ['__proto__', 'constructor', 'hasOwnProperty', 'toString']);
+  assert.equal(s.pending.length, 0);
 });

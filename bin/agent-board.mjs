@@ -77,7 +77,7 @@ if (command === 'ask') process.exit(ask(args.slice(args.indexOf('ask') + 1), pro
 
 args = expandBy(args, command, userInfo().username);
 if (profile && sessionWrite(args, command)) args = withSession(args, ownSession(profile, cfg, process.env, lookup()));
-if (profile && !cfg.agents[profile] && command === 'tasks' && args.includes('create'))
+if (profile && !Object.hasOwn(cfg.agents, profile) && command === 'tasks' && args.includes('create'))
   console.error(`agent-board: \`${profile}\` is not in the relay's config, so nothing on this task will wake you.`);
 process.exit(vb(args, profile));
 
@@ -143,7 +143,7 @@ Puts a question to ${cfg.owner} as a decision card in ${cfg.asks}. One decision 
     number = r.stdout.trim().split(/\s+/)[0];
   }
   console.log(`#${number} asked. ${cfg.owner} answers in the thread.`);
-  if (!cfg.agents[who])
+  if (!Object.hasOwn(cfg.agents, who))
     console.error(`agent-board ask: \`${who}\` is not in the relay's config, so the answer will NOT wake you. Check the thread yourself: agent-board --as ${who} read ${number}`);
   return 0;
 }

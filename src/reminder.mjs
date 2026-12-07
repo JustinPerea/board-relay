@@ -72,13 +72,13 @@ export async function answeredCards(run, asks) {
 
 /** Whether a timer may wake this agent: not a tool (the gate routeSchedule() uses), with a wake turned on. */
 function eligible(cfg, agent) {
-  const entry = cfg.agents[agent];
+  const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
   return Boolean(entry && !entry.tool && entry.wake?.enabled);
 }
 
 /** Map(agent -> [{card, asker}]), cards in ascending order: who is reminded about which answered cards. A tool's
  *  cards go to the fallback's reminder. Pure apart from `note`, told once per agent whose cards are skipped. */
-export function recipients(tasks, cfg, now, repliedAt = {}, note = () => {}) {
+export function recipients(tasks, cfg, now, repliedAt = Object.create(null), note = () => {}) {
   const out = new Map();
   const seen = new Set();
   const skipped = new Set();
@@ -90,7 +90,7 @@ export function recipients(tasks, cfg, now, repliedAt = {}, note = () => {}) {
     // the from= label is board text anyone can write: it counts only when it names a configured agent
     const asker = ownerOf(message);
     if (!Object.hasOwn(cfg.agents, asker)) continue;
-    const answered = repliedAt[card] ?? Date.parse(t.last?.createdAt);
+    const answered = (Object.hasOwn(repliedAt, card) ? repliedAt[card] : undefined) ?? Date.parse(t.last?.createdAt);
     if (Number.isFinite(answered) && !(answered < now - HOUR)) continue;
     const { tool } = cfg.agents[asker];
     const to = tool ? cfg.fallback : asker;
@@ -155,7 +155,7 @@ async function check(relay, day) {
   relay.save();
   const to = recipients(found.tasks, relay.cfg, relay.clock(), relay.state.repliedAt, (m) => relay.note(m));
   await Promise.all([...to].map(([agent, cards]) => {
-    if (state.sent[agent] === day) return null;
+    if (Object.hasOwn(state.sent, agent) && state.sent[agent] === day) return null;
     state.sent[agent] = day;
     delete state.waiting[agent]; // today's replaces an older one
     relay.save(); // before the send: at most one reminder a day, whatever happens to this process
@@ -190,7 +190,7 @@ export function tick(relay) {
   const set = relay.cfg.reminders?.answeredCards;
   if (!relay.board.run || !set?.enabled) return undefined;
   const r = (relay.remind ??= { busy: false, lastRetry: 0, lastList: 0, listFailing: false });
-  const state = (relay.state.reminders ??= { day: null, sent: {}, waiting: {} });
+  const state = (relay.state.reminders ??= { day: null, sent: Object.create(null), waiting: Object.create(null) });
   if (r.busy) return undefined;
   const now = relay.clock();
   const day = dueDay(now, zoneOf(relay.cfg), minutesOf(set.at), state.day);

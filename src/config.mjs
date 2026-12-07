@@ -120,14 +120,14 @@ export function normalize(raw, base = process.cwd()) {
   const relay = raw.relay ?? 'relay';
   if (!PROFILE_RE.test(relay)) fail(`relay must be a profile name (letters, digits, hyphens): ${relay}`);
 
-  const agents = {};
+  const agents = Object.create(null);
   const rawAgents = raw.agents ?? {};
   if (typeof rawAgents !== 'object' || Array.isArray(rawAgents)) fail('agents must be an object of name -> settings');
   for (const [name, entry] of Object.entries(rawAgents)) {
     if (name.startsWith('_')) continue;
     if (!PROFILE_RE.test(name)) fail(`agent name ${JSON.stringify(name)} is not a profile name (letters, digits, hyphens, up to 32)`);
     const key = name.toLowerCase();
-    if (agents[key]) fail(`agent ${name} is listed twice`);
+    if (Object.hasOwn(agents, key)) fail(`agent ${name} is listed twice`);
     if (key === relay.toLowerCase()) fail(`agent ${name} has the relay's own profile name`);
     if (!entry || typeof entry !== 'object') fail(`agent ${name} must be an object`);
     if ('wakeOnAgentPosts' in entry && typeof entry.wakeOnAgentPosts !== 'boolean') fail(`agent ${name}: wakeOnAgentPosts must be true or false`);
@@ -137,7 +137,7 @@ export function normalize(raw, base = process.cwd()) {
   }
 
   const fallback = (raw.fallback ?? '').toLowerCase() || null;
-  if (fallback && !agents[fallback]) fail(`fallback ${raw.fallback} is not one of the agents`);
+  if (fallback && !Object.hasOwn(agents, fallback)) fail(`fallback ${raw.fallback} is not one of the agents`);
   if (fallback && agents[fallback].tool) fail('fallback must be a session agent, not a tool: it is told when a ping cannot be delivered');
 
   const channels = raw.channels ?? {};
@@ -158,7 +158,7 @@ export function normalize(raw, base = process.cwd()) {
 
   const timing = { ...TIMING };
   for (const [k, v] of Object.entries(raw.timing ?? {})) {
-    if (!(k in TIMING)) fail(`timing.${k} is not a setting (known: ${Object.keys(TIMING).join(', ')})`);
+    if (!Object.hasOwn(TIMING, k)) fail(`timing.${k} is not a setting (known: ${Object.keys(TIMING).join(', ')})`);
     if (typeof v !== 'number' || !(v > 0)) fail(`timing.${k} must be a positive number of seconds`);
     timing[k] = v;
   }
@@ -167,7 +167,7 @@ export function normalize(raw, base = process.cwd()) {
   const ap = raw.agentPosts ?? {};
   if (!ap || typeof ap !== 'object' || Array.isArray(ap)) fail('agentPosts must be an object');
   for (const [k, v] of Object.entries(ap)) {
-    if (!(k in AGENT_POSTS)) fail(`agentPosts.${k} is not a setting (known: ${Object.keys(AGENT_POSTS).join(', ')})`);
+    if (!Object.hasOwn(AGENT_POSTS, k)) fail(`agentPosts.${k} is not a setting (known: ${Object.keys(AGENT_POSTS).join(', ')})`);
     if (k === 'enabled' ? typeof v !== 'boolean' : !(Number.isInteger(v) && v >= (k === 'cooldownSeconds' ? 0 : 1)))
       fail(k === 'enabled' ? 'agentPosts.enabled must be true or false'
         : `agentPosts.${k} must be a whole number${k === 'cooldownSeconds' ? ' of seconds, 0 or more' : ', 1 or more'}`);
@@ -178,11 +178,11 @@ export function normalize(raw, base = process.cwd()) {
   const rem = raw.reminders ?? {};
   if (!rem || typeof rem !== 'object' || Array.isArray(rem)) fail('reminders must be an object');
   for (const k of Object.keys(rem))
-    if (!(k in REMINDERS)) fail(`reminders.${k} is not a setting (known: ${Object.keys(REMINDERS).join(', ')})`);
+    if (!Object.hasOwn(REMINDERS, k)) fail(`reminders.${k} is not a setting (known: ${Object.keys(REMINDERS).join(', ')})`);
   const cards = rem.answeredCards ?? {};
   if (!cards || typeof cards !== 'object' || Array.isArray(cards)) fail('reminders.answeredCards must be an object');
   for (const [k, v] of Object.entries(cards)) {
-    if (!(k in REMINDERS.answeredCards))
+    if (!Object.hasOwn(REMINDERS.answeredCards, k))
       fail(`reminders.answeredCards.${k} is not a setting (known: ${Object.keys(REMINDERS.answeredCards).join(', ')})`);
     if (k === 'enabled' && typeof v !== 'boolean') fail('reminders.answeredCards.enabled must be true or false');
     if (k === 'at' && !(typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v)))

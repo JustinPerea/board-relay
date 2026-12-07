@@ -13,12 +13,13 @@ const HOUR = 3600 * 1000;
 const FORGET = 7 * 24 * HOUR; // a thread with no agent posts for a week starts over
 
 export function emptyLimits() {
-  return { threads: {}, recent: [], woke: {}, hourNotice: null };
+  return { threads: Object.create(null), recent: [], woke: Object.create(null), hourNotice: null };
 }
 
 /** The record of agents' wakes in one thread, made on first use. */
 export function threadOf(st, thread, now) {
-  const th = (st.threads[String(thread)] ??= { count: 0, last: null, capped: false, told: [], at: now });
+  const k = String(thread);
+  const th = Object.hasOwn(st.threads, k) ? st.threads[k] : (st.threads[k] = { count: 0, last: null, capped: false, told: [], at: now });
   th.at = now;
   return th;
 }
@@ -58,7 +59,7 @@ export function admit(st, agent, item, limits, now) {
  *  person's post, task news, a schedule) releases them, on the usual quiet-time schedule. */
 export function due(st, agent, items, limits, now) {
   if (!items.length || !items.every((i) => i.kind === 'agent')) return true;
-  const last = st.woke[agent];
+  const last = Object.hasOwn(st.woke, agent) ? st.woke[agent] : null;
   return !(last != null && now - last < limits.cooldownSeconds * 1000);
 }
 

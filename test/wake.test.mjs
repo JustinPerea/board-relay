@@ -307,7 +307,7 @@ test('resume.startWake records the wake; checkWakes says so when the agent never
   assert.equal(rec.sid, 'abcdef01');
   assert.ok(Number.isInteger(rec.pid) && rec.pid > 0);
   assert.deepEqual(rec.threads, ['5']);
-  assert.deepEqual(rec.before, { 5: 5 });
+  assert.deepEqual({ ...rec.before }, { 5: 5 });
   assert.deepEqual(rec.posts, ['6']);
   assert.ok(fs.existsSync(rec.log));
   assert.equal(fs.statSync(rec.log).mode & 0o077, 0);
