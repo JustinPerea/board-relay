@@ -22,8 +22,8 @@ export function vbEnv(env = process.env) {
   return out;
 }
 
-/** vb's argv with --url and --as placed before any `--`: after it, they would be the wrapped command's own
- *  arguments, and vb would run with no board URL and no profile. */
+/** vb's argv with --url and --as placed before any `--`: after it, they would be read as
+ *  positional text after `--`, and vb would run with no board URL and no profile. */
 export function vbArgv(args, url, as) {
   const flags = [...(url ? ['--url', url] : []), ...(as ? ['--as', as] : [])];
   const dash = args.indexOf('--');

@@ -9,7 +9,6 @@ import { userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
 import { allPins, ConfigError, configPath, loadConfig } from '../src/config.mjs';
 import { RISKS, card, decide, expandBy, ownSession, parse, pinnedProfile, sessionWrite, withSession } from '../src/guard.mjs';
-import { handoffCheck } from '../src/guard.mjs';
 import { vbArgv, vbEnv } from '../src/vb.mjs';
 import { ancestors, openFiles } from '../src/proc.mjs';
 
@@ -25,7 +24,7 @@ function vbCapture(args, profile) {
 let cfg;
 let cfgFile;
 try {
-  // --config is read only as the first argument, so post text or a wrapped command's `--config` is never taken
+  // --config is read only as the first argument, so a `--config` in post text or in positional text after `--` is never taken
   const given = process.argv[2] === '--config' ? process.argv[3] : null;
   if (given) process.argv.splice(2, 2);
   cfgFile = configPath(given);
@@ -49,22 +48,13 @@ if (pins.length && !pinned && !tree().complete) {
   process.exit(2);
 }
 const lookup = () => ({ chain: tree(), files: openFiles });
-const err = decide(argv, process.env, cfg, { pinned });
+const err = decide(argv, process.env, cfg, { pinned, readPlan: (p) => JSON.parse(readFileSync(p, 'utf8')) });
 if (err) {
   console.error(err);
   process.exit(2);
 }
 let { argv: args, profile, command } = parse(argv, process.env);
 profile = profile?.toLowerCase() ?? null;
-
-// tasks create/assign --file: check the plan's agent names too
-if (command === 'tasks') {
-  const planErr = handoffCheck(args, command, cfg, (p) => JSON.parse(readFileSync(p, 'utf8')));
-  if (planErr) {
-    console.error(planErr);
-    process.exit(2);
-  }
-}
 
 if (command === 'session') {
   const sid = profile ? ownSession(profile, cfg, process.env, lookup()) : null;

@@ -29,7 +29,7 @@ const freePort = () => new Promise((resolve) => {
 
 const person = (args) => runVb(args, { url });
 const agent = (as, args) => spawnSync(process.execPath, [join(root, 'bin/agent-board.mjs'), '--as', as, ...args],
-  { encoding: 'utf8', env: { ...process.env, BOARD_RELAY_CONFIG: join(dir, 'board-relay.json') } });
+  { encoding: 'utf8', env: { ...process.env, BOARD_RELAY_CONFIG: join(dir, 'board-relay.json'), BOARD_PROFILE: '' } });
 
 async function until(what, fn, ms = 40000) {
   const end = Date.now() + ms;
