@@ -8,13 +8,16 @@ import { readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { parseArgs } from 'node:util';
 import { allPins, ConfigError, configPath, loadConfig } from '../src/config.mjs';
-import { RISKS, card, decide, expandBy, ownSession, parse, pinnedProfile, sessionWrite, withSession } from '../src/guard.mjs';
+import { RISKS, card, ownSession, pinnedProfile, prepare } from '../src/guard.mjs';
 import { vbArgv, vbEnv } from '../src/vb.mjs';
 import { ancestors, openFiles } from '../src/proc.mjs';
 
 
-function vb(args, profile) {
-  return spawnSync(process.execPath, vbArgv(args, cfg.board, profile), { env: vbEnv(), stdio: 'inherit' }).status ?? 1;
+function vb(args, profile, input = null) {
+  const opts = input === null
+    ? { env: vbEnv(), stdio: 'inherit' }
+    : { env: vbEnv(), input, stdio: ['pipe', 'inherit', 'inherit'] };
+  return spawnSync(process.execPath, vbArgv(args, cfg.board, profile), opts).status ?? 1;
 }
 
 function vbCapture(args, profile) {
@@ -48,13 +51,17 @@ if (pins.length && !pinned && !tree().complete) {
   process.exit(2);
 }
 const lookup = () => ({ chain: tree(), files: openFiles });
-const err = decide(argv, process.env, cfg, { pinned, readPlan: (p) => JSON.parse(readFileSync(p, 'utf8')) });
-if (err) {
-  console.error(err);
+const prep = prepare(argv, process.env, cfg, {
+  pinned,
+  readPlan: (p) => JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, '')),
+  user: userInfo().username,
+  session: (p) => ownSession(p, cfg, process.env, lookup()),
+});
+if (prep.error) {
+  console.error(prep.error);
   process.exit(2);
 }
-let { argv: args, profile, command } = parse(argv, process.env);
-profile = profile?.toLowerCase() ?? null;
+const { args, profile, command, input } = prep;
 
 if (command === 'session') {
   const sid = profile ? ownSession(profile, cfg, process.env, lookup()) : null;
@@ -65,11 +72,9 @@ if (command === 'session') {
 
 if (command === 'ask') process.exit(ask(args.slice(args.indexOf('ask') + 1), profile));
 
-args = expandBy(args, command, userInfo().username);
-if (profile && sessionWrite(args, command)) args = withSession(args, ownSession(profile, cfg, process.env, lookup()));
 if (profile && !Object.hasOwn(cfg.agents, profile) && command === 'tasks' && args.includes('create'))
   console.error(`agent-board: \`${profile}\` is not in the relay's config, so nothing on this task will wake you.`);
-process.exit(vb(args, profile));
+process.exit(vb(args, profile, input));
 
 function ask(rest, who) {
   const help = `usage: agent-board --as <agent> ask "The question?" --recommend <text> --yes <text> --no <text>

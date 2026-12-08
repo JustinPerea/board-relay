@@ -15,16 +15,31 @@ export function emptyState() {
     agentPosts: { threads: nullMap(), recent: [], woke: nullMap(), hourNotice: null } };
 }
 
+function migrateItem(it) {
+  if (!it || typeof it !== 'object' || Array.isArray(it)) return it;
+  // Previous versions of route() saved items with no `kind`, `who` or `byPerson` key; mark them so
+  // mayWakeTool() keeps waking tools across an upgrade. Old saved handoff items with `who: 'board'`
+  // have a `who` key and stay as they are, failing closed for tools.
+  if (!it.kind && !Object.hasOwn(it, 'who') && !Object.hasOwn(it, 'byPerson'))
+    return { ...it, byPerson: true };
+  return it;
+}
+
+const migrateItems = (entry) => (entry && typeof entry === 'object' && Array.isArray(entry.items)
+  ? { ...entry, items: entry.items.map(migrateItem) }
+  : entry);
+
 export function normalizeState(raw) {
   const base = emptyState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
   const s = { ...base, ...raw };
   s.held = nullMap(s.held);
+  for (const [k, h] of Object.entries(s.held)) s.held[k] = migrateItems(h);
   s.webhookLast = nullMap(s.webhookLast);
   s.goneSince = nullMap(s.goneSince);
   s.repliedAt = nullMap(s.repliedAt);
-  s.inflight = Array.isArray(s.inflight) ? s.inflight : [];
-  s.pending = Array.isArray(s.pending) ? s.pending : [];
+  s.inflight = Array.isArray(s.inflight) ? s.inflight.map(migrateItems) : [];
+  s.pending = Array.isArray(s.pending) ? s.pending.map(migrateItems) : [];
   s.waking = Array.isArray(s.waking) ? s.waking.map((w) => (w && typeof w === 'object' ? { ...w, before: nullMap(w.before) } : w)) : [];
   const ap = raw.agentPosts && typeof raw.agentPosts === 'object' && !Array.isArray(raw.agentPosts) ? raw.agentPosts : {};
   s.agentPosts = { ...base.agentPosts, ...ap, threads: nullMap(ap.threads), woke: nullMap(ap.woke),

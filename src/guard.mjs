@@ -275,10 +275,19 @@ export function decide(argv, env, cfg, { pinned = null, readPlan = null } = {}) 
   return handoffCheck(args, command, cfg, readPlan);
 }
 
-function planHasSessionLabel(labels) {
-  if (!labels || typeof labels !== 'object') return false;
-  if (Array.isArray(labels)) return labels.some((v) => typeof v === 'string' && /^session=/i.test(v));
-  return Object.keys(labels).some((k) => k.toLowerCase() === 'session');
+const isPlainObject = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+function checkPlanLabels(labels, index) {
+  if (labels === undefined) return null;
+  if (!isPlainObject(labels))
+    return refuse(`Task ${index + 1} in the plan has invalid labels: labels must be a JSON object of string values.`, 'Fix the file and run it again.');
+  for (const [k, v] of Object.entries(labels)) {
+    if (k.toLowerCase() === 'session')
+      return refuse(`Task ${index + 1} in the plan sets the session label, which is set by agent-board itself, from the running tool.`, 'Leave the `session` label out of the plan.');
+    if (k === '__proto__' || typeof v !== 'string')
+      return refuse(`Task ${index + 1} in the plan has invalid labels: labels must be a JSON object of string values.`, 'Fix the file and run it again.');
+  }
+  return null;
 }
 
 /** A task in a handoff channel names the agent it is for, and that agent is one the relay knows: the board itself
@@ -294,22 +303,23 @@ export function handoffCheck(args, command, cfg, readPlan = null) {
   const inHandoffs = sub === 'create' && cfg.handoffs.includes(pos[2]);
   if (sub === 'assign' && pos[3]) named.push(pos[3]);
   const list = Object.keys(cfg.agents).sort().join(', ');
-  if (planFiles.length) {
-    if (planFiles.includes('-'))
+  if (planFiles.length > 1)
+    return refuse('`--file` was passed more than once.', 'Pass `--file <path>` once.');
+  if (planFiles.length === 1) {
+    const plan = planFiles[0];
+    if (plan === '-')
       return refuse('A plan read from stdin can\'t have its labels or agent names checked.', 'Write the plan to a file and pass `--file <path>`.');
     if (!readPlan) return null; // checked again by the caller, which can read the file
-    for (const plan of planFiles) {
-      let entries;
-      try { entries = readPlan(plan); } catch (error) { return refuse(`The plan file ${plan} can't be read as JSON (${error.message}).`, 'Fix the file and run it again.'); }
-      if (!Array.isArray(entries)) return refuse(`The plan file ${plan} must be a JSON array of tasks.`, 'Fix the file and run it again.');
-      for (const [k, entry] of entries.entries()) {
-        if (!entry || typeof entry !== 'object' || Array.isArray(entry))
-          return refuse(`Task ${k + 1} in the plan must be a JSON object.`, 'Fix the file and run it again.');
-        if (planHasSessionLabel(entry.labels))
-          return refuse(`Task ${k + 1} in the plan sets the session label, which is set by agent-board itself, from the running tool.`, 'Leave the `session` label out of the plan.');
-        if (entry.for) named.push(String(entry.for));
-        else if (inHandoffs) return refuse(`Task ${k + 1} in the plan names no agent, so nobody would be woken for it.`, `Give each task a "for": one of ${list}.`);
-      }
+    let entries;
+    try { entries = readPlan(plan); } catch (error) { return refuse(`The plan file ${plan} can't be read as JSON (${error.message}).`, 'Fix the file and run it again.'); }
+    if (!Array.isArray(entries)) return refuse(`The plan file ${plan} must be a JSON array of tasks.`, 'Fix the file and run it again.');
+    for (const [k, entry] of entries.entries()) {
+      if (!isPlainObject(entry))
+        return refuse(`Task ${k + 1} in the plan must be a JSON object.`, 'Fix the file and run it again.');
+      const labelErr = checkPlanLabels(entry.labels, k);
+      if (labelErr) return labelErr;
+      if (entry.for) named.push(String(entry.for));
+      else if (inHandoffs) return refuse(`Task ${k + 1} in the plan names no agent, so nobody would be woken for it.`, `Give each task a "for": one of ${list}.`);
     }
   } else if (inHandoffs && !named.length) {
     return refuse('A handoff task names the agent it is for, so the relay can wake that agent.', `Add \`--for <agent>\`: one of ${list}.`);
@@ -354,6 +364,62 @@ export function withSession(argv, sid) {
   const dash = out.indexOf('--');
   const add = ['--label', `session=${sid}`];
   return dash === -1 ? [...out, ...add] : [...out.slice(0, dash), ...add, ...out.slice(dash)];
+}
+
+/** Replace `--file <path>` / `--file=<path>` before `--` with `--file -`, so vb reads the checked plan from stdin. */
+export function replaceFileWithStdin(argv) {
+  const out = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--') { out.push(...argv.slice(i)); break; }
+    if (a === '--file' && i + 1 < argv.length) { out.push('--file', '-'); i++; continue; }
+    if (a.startsWith('--file=')) { out.push('--file', '-'); continue; }
+    out.push(a);
+  }
+  return out;
+}
+
+/** Copy of a checked plan array with `session: sid` added to each task's `labels` when `sid` is set. */
+export function planWithSession(entries, sid) {
+  return entries.map((entry) => {
+    const pairs = [];
+    if (isPlainObject(entry.labels)) {
+      for (const [k, v] of Object.entries(entry.labels)) {
+        if (k.toLowerCase() !== 'session' && k !== '__proto__') pairs.push([k, v]);
+      }
+    }
+    if (sid) pairs.push(['session', sid]);
+    return pairs.length || entry.labels !== undefined
+      ? { ...entry, labels: Object.fromEntries(pairs) }
+      : { ...entry };
+  });
+}
+
+/** Check a call and build the exact arguments and optional stdin for `vb`. Reads any `tasks create --file` plan once
+ *  and hands vb the checked JSON via `--file -` on stdin, with any tool session label placed in each task's `labels`. */
+export function prepare(argv, env, cfg, { pinned = null, readPlan = null, user = null, session = null } = {}) {
+  let checkedPlan = null;
+  const capturePlan = readPlan ? (p) => (checkedPlan = readPlan(p)) : null;
+  const err = decide(argv, env, cfg, { pinned, readPlan: capturePlan });
+  if (err) return { error: err };
+  let { argv: args, profile, command } = parse(argv, env);
+  profile = profile?.toLowerCase() ?? null;
+  if (command === 'session' || command === 'ask') return { error: null, args, profile, command, input: null };
+  if (user) args = expandBy(args, command, user);
+  const sid = profile && sessionWrite(args, command)
+    ? (typeof session === 'function' ? session(profile) : session)
+    : null;
+  if (checkedPlan !== null) {
+    return {
+      error: null,
+      args: replaceFileWithStdin(args),
+      profile,
+      command,
+      input: JSON.stringify(planWithSession(checkedPlan, sid)),
+    };
+  }
+  if (profile && sessionWrite(args, command)) args = withSession(args, sid);
+  return { error: null, args, profile, command, input: null };
 }
 
 /** The tool's own session id for a profile with a resume wake, read from its environment; null when there is none

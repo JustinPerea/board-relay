@@ -91,3 +91,24 @@ test('pruneGone treats Object.prototype property names as unconfigured even with
   assert.deepEqual(q.pruneGone(s, {}, 1000 + 600 * 1000, 600).sort(), ['__proto__', 'constructor', 'hasOwnProperty', 'toString']);
   assert.equal(s.pending.length, 0);
 });
+
+test('normalizeState migrates legacy route() items in held, inflight and pending without touching other shapes', () => {
+  const legacyReply = { thread: '1', post: '2', what: 'reply' };
+  const legacyTask = { thread: '3', post: null, what: 'task unblocked', event: 'task.unblocked' };
+  const oldBoardHandoff = { thread: '4', post: null, what: 'ready', who: 'board', byPerson: false };
+  const oldWhoNull = { thread: '5', post: null, what: 'ready', who: null };
+  const explicitFalse = { thread: '6', post: '7', what: 'reply', byPerson: false };
+  const sched = { thread: '8', post: '9', what: 'scheduled', kind: 'schedule', schedule: 's1', n: 0 };
+  const remind = { thread: '10', post: null, what: 'answered, not closed', kind: 'reminder', asker: 'lead' };
+  const agentPost = { thread: '11', post: '12', what: 'mentioned you', who: 'lead', kind: 'agent' };
+
+  const st = q.normalizeState({
+    held: { hook: { items: [legacyReply, oldBoardHandoff], first: 1, last: 2 } },
+    inflight: [{ id: 'f1', agent: 'hook', items: [legacyTask, oldWhoNull] }],
+    pending: [{ agent: 'hook', items: [legacyReply, explicitFalse, sched, remind, agentPost], since: 0, tried: 0, why: 'busy' }],
+  });
+
+  assert.deepEqual(st.held.hook.items, [{ ...legacyReply, byPerson: true }, oldBoardHandoff]);
+  assert.deepEqual(st.inflight[0].items, [{ ...legacyTask, byPerson: true }, oldWhoNull]);
+  assert.deepEqual(st.pending[0].items, [{ ...legacyReply, byPerson: true }, explicitFalse, sched, remind, agentPost]);
+});

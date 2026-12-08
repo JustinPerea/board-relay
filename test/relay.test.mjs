@@ -47,14 +47,18 @@ function postEv({ id, re = null, text = '', by = PERSON, replyTo = null, labels 
   return { cursor: String(id), type: 'message.posted', message, payload: { by } };
 }
 
-function taskEv(type, { id, by, forAgent = null, needs = [], channel = 'handoffs' }) {
-  const byA = agentBy(by);
+function taskEv(type, { id, by, taskBy = by, forAgent = null, needs = [], channel = 'handoffs', labels = {}, cursor = null }) {
+  const byA = by === null ? PERSON : agentBy(by);
+  const makerA = taskBy === null ? PERSON : agentBy(taskBy);
   const forActor = forAgent ? `local:user:ada+${forAgent}` : undefined;
   return {
-    cursor: String(id), type,
-    payload: { id: String(id), ...(forActor ? { for: forActor } : {}), needs, by: byA },
-    message: { id: String(id), channel, re: null, labels: {}, by: byA, deleted: false,
-      task: { state: 'ready', by: byA.actor, ...(forActor ? { for: forActor } : {}), needs } },
+    ...(cursor !== null ? { cursor: String(cursor) } : {}),
+    type,
+    payload: type === 'task.ready'
+      ? { id: String(id), thread: String(id) }
+      : { id: String(id), thread: String(id), ...(forActor ? { for: forActor } : {}), ...(type === 'task.created' || type === 'task.needs_changed' ? { needs } : {}), by: byA },
+    message: { id: String(id), channel, re: null, labels, by: makerA, deleted: false,
+      task: { state: type === 'task.ready' ? 'ready' : needs.length ? 'waiting' : 'ready', owner: PERSON.principal, by: makerA.actor, ...(forActor ? { for: forActor } : {}), needs } },
   };
 }
 
@@ -98,12 +102,14 @@ function setup(raw = {}) {
     board, clock: () => t.now, note: (m) => notes.push(m),
     adapters: { claude, command, webhook, resume: { recordedSession: async () => ({ why: 'none' }), startWake: async () => { throw new Error('no'); }, checkWakes: async () => false } },
   });
-  return { dir, cfg, board, t, claude, command, webhook, relay, notes };
+  return { dir, cfg, board, t, claude, command, webhook, relay, notes, seq: 0 };
 }
 
 /** Put the event's message on the fake board, then hand the event to the relay. */
 async function feed(s, ev) {
   s.board.add(ev.message);
+  if (ev.cursor === undefined) ev = { ...ev, cursor: String(++s.seq) };
+  else s.seq = Math.max(s.seq, Number(ev.cursor) || 0);
   return s.relay.onEvent(ev);
 }
 
@@ -202,6 +208,292 @@ test('a tool is not woken by news another tool caused, but is by news a session 
   assert.equal(s.webhook.calls[0].agent, 'hook');
   assert.deepEqual(s.webhook.calls[0].items.map((i) => i.thread), ['8']);
   assert.equal(s.board.rec.replies.length, 1); // no new complaint
+});
+
+test('tools wake only on tasks from the person or a configured non-tool agent, including task.ready with done needs', async () => {
+  // 1. tool-made task for another tool with done needs (task.created + task.ready, and standalone task.ready): does not wake hook
+  const s1 = setup();
+  await feed(s1, taskEv('task.created', { id: 7, by: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await feed(s1, taskEv('task.ready', { id: 7, by: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await s1.relay.flushHeld(true);
+  await feed(s1, taskEv('task.ready', { id: 70, by: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await s1.relay.flushHeld(true);
+  assert.equal(s1.webhook.calls.length, 0);
+  assert.match(s1.board.rec.replies[0].text, /tools don't wake each other/);
+
+  // 2. same task made by the person (task.created + task.ready): wakes hook
+  const s2 = setup();
+  await feed(s2, taskEv('task.created', { id: 8, by: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s2, taskEv('task.ready', { id: 8, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s2.relay.flushHeld(true);
+  assert.equal(s2.webhook.calls.length, 1);
+  assert.equal(s2.webhook.calls[0].agent, 'hook');
+  assert.deepEqual(s2.webhook.calls[0].items.map((i) => i.thread), ['8']);
+  assert.match(s2.webhook.calls[0].prompt, /Task news for you on the board[\s\S]*task #8: ready: what it waited on is done.*#5/);
+
+  // 3. same task made by a configured non-tool agent (task.created + task.ready): wakes hook
+  const s3 = setup();
+  await feed(s3, taskEv('task.created', { id: 9, by: 'lead', forAgent: 'hook', needs: ['5'] }));
+  await feed(s3, taskEv('task.ready', { id: 9, by: 'lead', forAgent: 'hook', needs: ['5'] }));
+  await s3.relay.flushHeld(true);
+  assert.equal(s3.webhook.calls.length, 1);
+  assert.equal(s3.webhook.calls[0].agent, 'hook');
+  assert.deepEqual([...new Set(s3.webhook.calls[0].items.map((i) => i.thread))], ['9']);
+  assert.equal(s3.webhook.calls[0].items.length, 1); // created + ready in one append: one line, "new task ... ready now"
+  assert.match(s3.webhook.calls[0].prompt, /task #9: new task for you from `lead`; ready now/);
+  assert.doesNotMatch(s3.webhook.calls[0].prompt, /it waits on/);
+
+  // 4. task made under an unconfigured profile (task.created + task.ready, and standalone task.ready): does not wake hook
+  const s4 = setup();
+  await feed(s4, taskEv('task.created', { id: 10, by: 'stranger', forAgent: 'hook', needs: ['5'] }));
+  await feed(s4, taskEv('task.ready', { id: 10, by: 'stranger', forAgent: 'hook', needs: ['5'] }));
+  await s4.relay.flushHeld(true);
+  await feed(s4, taskEv('task.ready', { id: 100, by: 'stranger', forAgent: 'hook', needs: ['5'] }));
+  await s4.relay.flushHeld(true);
+  assert.equal(s4.webhook.calls.length, 0);
+  assert.match(s4.board.rec.replies[0].text, /Only Ada or a configured non-tool agent wakes a tool/);
+
+  // 5. session agents (not tools) are still woken by all of these
+  const s5 = setup();
+  for (const [id, by] of [[11, 'tool2'], [12, null], [13, 'lead'], [14, 'stranger']]) {
+    await feed(s5, taskEv('task.created', { id, by, forAgent: 'scribe', needs: ['5'] }));
+    await feed(s5, taskEv('task.ready', { id, by, forAgent: 'scribe', needs: ['5'] }));
+    await s5.relay.flushHeld(true);
+  }
+  assert.deepEqual(s5.command.calls.map((c) => [c.agent, [...new Set(c.items.map((i) => i.thread))]]), [
+    ['scribe', ['11']], ['scribe', ['12']], ['scribe', ['13']], ['scribe', ['14']],
+  ]);
+
+  // 6. a person's reply, @mention, and manual test ping still wake a tool
+  const s6 = setup();
+  s6.board.add(postEv({ id: 20, text: 'hook thread', by: agentBy('hook') }).message);
+  await feed(s6, postEv({ id: 21, re: 20, text: 'looks good, carry on' }));
+  await s6.relay.flushHeld(true);
+  await feed(s6, postEv({ id: 22, text: '@hook please check #20' }));
+  await s6.relay.flushHeld(true);
+  const manual = await s6.relay.attempt('hook', [{ thread: '0', post: null, what: 'test ping', byPerson: true }]);
+  assert.equal(manual.ok, true);
+  assert.deepEqual(s6.webhook.calls.map((c) => [c.agent, c.items.map((i) => i.thread)]), [
+    ['hook', ['20']], ['hook', ['22']], ['hook', ['0']],
+  ]);
+});
+
+test('task.ready wakes a tool only when both the task maker and the preceding trigger are the person or a configured non-tool agent', async () => {
+  // 1. task.needs_changed by a tool, then task.ready, on a person-made task for a tool: not woken
+  const s1 = setup();
+  await feed(s1, taskEv('task.needs_changed', { id: 8, by: 'tool2', taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s1, taskEv('task.ready', { id: 8, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s1.relay.flushHeld(true);
+  assert.equal(s1.webhook.calls.length, 0);
+  assert.match(s1.board.rec.replies[0].text, /tools don't wake each other/);
+
+  // 2. task.unblocked by a tool, then task.ready, on a person-made task for a tool: not woken
+  const s2 = setup();
+  await feed(s2, taskEv('task.unblocked', { id: 9, by: 'tool2', taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s2, taskEv('task.ready', { id: 9, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s2.relay.flushHeld(true);
+  assert.equal(s2.webhook.calls.length, 0);
+  assert.match(s2.board.rec.replies[0].text, /tools don't wake each other/);
+
+  // 3. the person's task.needs_changed, then task.ready, on a person-made task for a tool: woken
+  const s3 = setup();
+  await feed(s3, taskEv('task.needs_changed', { id: 10, by: null, taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s3, taskEv('task.ready', { id: 10, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s3.relay.flushHeld(true);
+  assert.equal(s3.webhook.calls.length, 1);
+  assert.deepEqual(s3.webhook.calls[0].items.map((i) => i.thread), ['10']);
+
+  // 4. the person's task.unblocked, then task.ready, on a person-made task for a tool: woken
+  const s4 = setup();
+  await feed(s4, taskEv('task.unblocked', { id: 11, by: null, taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s4, taskEv('task.ready', { id: 11, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s4.relay.flushHeld(true);
+  assert.equal(s4.webhook.calls.length, 1);
+  assert.deepEqual(s4.webhook.calls[0].items.map((i) => i.thread), ['11']);
+
+  // 5. a need completed by a configured non-tool agent, then consecutive task.ready events on person-made tasks for tools: woken
+  const s5 = setup();
+  await feed(s5, taskEv('task.completed', { id: 5, by: 'lead', channel: 'lanes' }));
+  await feed(s5, taskEv('task.ready', { id: 12, by: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s5, taskEv('task.ready', { id: 13, by: null, forAgent: 'tool2', needs: ['5'] }));
+  await s5.relay.flushHeld(true);
+  assert.deepEqual(s5.webhook.calls.map((c) => [c.agent, c.items.map((i) => i.thread)]), [
+    ['hook', ['12']], ['tool2', ['13']],
+  ]);
+
+  // 6. a need completed by a tool, then task.ready on a person-made task for another tool: not woken
+  const s6 = setup();
+  await feed(s6, taskEv('task.completed', { id: 5, by: 'tool2' }));
+  await feed(s6, taskEv('task.ready', { id: 14, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s6.relay.flushHeld(true);
+  assert.equal(s6.webhook.calls.length, 0);
+  assert.match(s6.board.rec.replies[0].text, /tools don't wake each other/);
+
+  // 7. task.ready with no preceding event (fresh relay): not woken for a tool, still pinged for a session agent
+  const s7 = setup();
+  await feed(s7, taskEv('task.ready', { id: 15, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s7.relay.flushHeld(true);
+  assert.equal(s7.webhook.calls.length, 0);
+  assert.match(s7.board.rec.replies[0].text, /Only Ada or a configured non-tool agent wakes a tool/);
+  const s7b = setup();
+  await feed(s7b, taskEv('task.ready', { id: 16, by: null, forAgent: 'scribe', needs: ['5'] }));
+  await s7b.relay.flushHeld(true);
+  assert.equal(s7b.command.calls.length, 1);
+  assert.deepEqual(s7b.command.calls[0].items.map((i) => i.thread), ['16']);
+
+  // 8. non-trigger preceding event, cursor gap, unrelated task.completed, or unconfigured trigger: fail closed for tools
+  const s8 = setup();
+  await feed(s8, postEv({ id: 20, text: 'unrelated', by: PERSON }));
+  await feed(s8, taskEv('task.ready', { id: 21, by: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s8, taskEv('task.completed', { id: 5, by: 'lead', cursor: 50 }));
+  await feed(s8, taskEv('task.ready', { id: 22, by: null, forAgent: 'hook', needs: ['5'], cursor: 52 }));
+  await feed(s8, taskEv('task.completed', { id: 6, by: 'lead', cursor: 60 }));
+  await feed(s8, taskEv('task.ready', { id: 23, by: null, forAgent: 'hook', needs: ['5'], cursor: 61 }));
+  await feed(s8, taskEv('task.needs_changed', { id: 24, by: 'stranger', taskBy: null, forAgent: 'hook', needs: ['5'], cursor: 70 }));
+  await feed(s8, taskEv('task.ready', { id: 24, by: null, forAgent: 'hook', needs: ['5'], cursor: 71 }));
+  await s8.relay.flushHeld(true);
+  assert.equal(s8.webhook.calls.length, 0);
+});
+
+test('a tool wakes for its own task only when the person or a non-tool agent readied it', async () => {
+  // own task + the person completes the need: woken
+  const s1 = setup();
+  await feed(s1, taskEv('task.completed', { id: 5, by: null, channel: 'lanes' }));
+  await feed(s1, taskEv('task.ready', { id: 40, by: null, taskBy: 'hook', forAgent: 'hook', needs: ['5'] }));
+  await s1.relay.flushHeld(true);
+  assert.deepEqual(s1.webhook.calls.map((c) => [c.agent, c.items.map((i) => i.thread)]), [['hook', ['40']]]);
+
+  // own task + another tool completes the need: not woken
+  const s2 = setup();
+  await feed(s2, taskEv('task.completed', { id: 5, by: 'tool2', channel: 'lanes' }));
+  await feed(s2, taskEv('task.ready', { id: 41, by: null, taskBy: 'hook', forAgent: 'hook', needs: ['5'] }));
+  await s2.relay.flushHeld(true);
+  assert.equal(s2.webhook.calls.length, 0);
+
+  // another tool's task for hook + the person completes the need: not woken
+  const s3 = setup();
+  await feed(s3, taskEv('task.completed', { id: 5, by: null, channel: 'lanes' }));
+  await feed(s3, taskEv('task.ready', { id: 42, by: null, taskBy: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await s3.relay.flushHeld(true);
+  assert.equal(s3.webhook.calls.length, 0);
+
+  // own task + the tool completes its own need: not woken
+  const s4 = setup();
+  await feed(s4, taskEv('task.completed', { id: 5, by: 'hook', channel: 'lanes' }));
+  await feed(s4, taskEv('task.ready', { id: 43, by: null, taskBy: 'hook', forAgent: 'hook', needs: ['5'] }));
+  await s4.relay.flushHeld(true);
+  assert.equal(s4.webhook.calls.length, 0);
+});
+
+test('task.expired, task.needs_changed, task.ready: the link to the trigger holds through the expiry', async () => {
+  const expired = (id) => ({ ...taskEv('task.ready', { id, by: null }), type: 'task.expired', payload: { id: String(id), thread: String(id), epoch: 1 } });
+  // the person changes the needs of a person-made task whose claim lapsed: woken
+  const s1 = setup();
+  await feed(s1, expired(44));
+  await feed(s1, taskEv('task.needs_changed', { id: 44, by: null, taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s1, taskEv('task.ready', { id: 44, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s1.relay.flushHeld(true);
+  assert.deepEqual(s1.webhook.calls.map((c) => c.items.map((i) => i.thread)), [['44']]);
+
+  // a tool changes the needs: the trigger is the needs_changed event, not the expiry, so it is still not woken
+  const s2 = setup();
+  await feed(s2, expired(45));
+  await feed(s2, taskEv('task.needs_changed', { id: 45, by: 'tool2', taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s2, taskEv('task.ready', { id: 45, by: null, forAgent: 'hook', needs: ['5'] }));
+  await s2.relay.flushHeld(true);
+  assert.equal(s2.webhook.calls.length, 0);
+});
+
+test('a batch create (created A, ready A, created B, ready B) keeps each ready linked to its own creator', async () => {
+  const s = setup();
+  await feed(s, taskEv('task.created', { id: 46, by: 'lead', forAgent: 'hook', needs: ['5'] }));
+  await feed(s, taskEv('task.ready', { id: 46, by: null, taskBy: 'lead', forAgent: 'hook', needs: ['5'] }));
+  await feed(s, taskEv('task.created', { id: 47, by: 'tool2', forAgent: 'scribe', needs: ['5'] }));
+  await feed(s, taskEv('task.ready', { id: 47, by: null, taskBy: 'tool2', forAgent: 'scribe', needs: ['5'] }));
+  await feed(s, taskEv('task.created', { id: 48, by: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await feed(s, taskEv('task.ready', { id: 48, by: null, taskBy: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await s.relay.flushHeld(true);
+  // hook: woken for A (lead's), not for B (a tool's); scribe, a session agent, hears about its own task once
+  assert.deepEqual(s.webhook.calls.map((c) => c.items.map((i) => i.thread)), [['46']]);
+  assert.deepEqual(s.command.calls.map((c) => c.items.map((i) => i.thread)), [['47']]);
+  assert.equal(s.command.calls[0].items.length, 1);
+});
+
+test('a person trigger on a tool-made task does not wake another tool', async () => {
+  const s = setup();
+  await feed(s, taskEv('task.unblocked', { id: 49, by: null, taskBy: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await feed(s, taskEv('task.ready', { id: 49, by: null, taskBy: 'tool2', forAgent: 'hook', needs: ['5'] }));
+  await s.relay.flushHeld(true);
+  assert.equal(s.webhook.calls.filter((c) => c.items.some((i) => i.kind === 'handoff')).length, 0);
+});
+
+test('handoff routing on person-made tasks delivers one item per agent and avoids double ping on person unblock', async () => {
+  // 1. an agent's task.assigned on a person-made task in a handoff channel: one item for the assignee
+  const s1 = setup({ fallback: 'lead' });
+  const assignedPairs = await feed(s1, taskEv('task.assigned', { id: 30, by: 'lead', taskBy: null, forAgent: 'scribe' }));
+  assert.equal(assignedPairs.length, 1);
+  assert.equal(assignedPairs[0][0], 'scribe');
+  await s1.relay.flushHeld(true);
+  assert.equal(s1.command.calls.length, 1);
+  assert.equal(s1.command.calls[0].items.length, 1);
+  assert.match(s1.command.calls[0].text, /assigned this task to you/);
+
+  // 2. an agent's task.reopened on a person-made task in a handoff channel: one item for the task's agent
+  const s2 = setup({ fallback: 'lead' });
+  const reopenedPairs = await feed(s2, taskEv('task.reopened', { id: 31, by: 'lead', taskBy: null, forAgent: 'scribe' }));
+  assert.equal(reopenedPairs.length, 1);
+  assert.equal(reopenedPairs[0][0], 'scribe');
+  await s2.relay.flushHeld(true);
+  assert.equal(s2.command.calls.length, 1);
+  assert.equal(s2.command.calls[0].items.length, 1);
+  assert.match(s2.command.calls[0].text, /reopened this task/);
+
+  // 3. the person's own task.created with done needs: exactly one item per agent
+  const s3 = setup({ fallback: 'lead' });
+  s3.claude.up = true;
+  const createdPairs = await feed(s3, taskEv('task.created', { id: 32, by: null, forAgent: 'hook', needs: ['5'] }));
+  const readyPairs = await feed(s3, taskEv('task.ready', { id: 32, by: null, forAgent: 'hook', needs: ['5'] }));
+  assert.equal(createdPairs.length, 0);
+  assert.equal(readyPairs.length, 1);
+  assert.equal(readyPairs[0][0], 'hook');
+  await s3.relay.flushHeld(true);
+  assert.equal(s3.claude.calls.length, 0);
+  assert.equal(s3.webhook.calls.length, 1);
+  assert.equal(s3.webhook.calls[0].items.length, 1);
+
+  // 4. person unblocks their own task when route() pings fallback and routeHandoff would ping the same agent: one line, not two
+  const s4 = setup({ fallback: 'lead' });
+  s4.claude.up = true;
+  await feed(s4, taskEv('task.unblocked', { id: 33, by: null, taskBy: null, forAgent: 'lead', needs: ['5'] }));
+  await feed(s4, taskEv('task.ready', { id: 33, by: null, forAgent: 'lead', needs: ['5'] }));
+  assert.equal(s4.relay.held.lead.items.length, 1);
+  await s4.relay.flushHeld(true);
+  assert.equal(s4.claude.calls.length, 1);
+  assert.match(s4.claude.calls[0].text, /thread #33: task unblocked; ready: what it waited on is done/);
+  assert.doesNotMatch(s4.claude.calls[0].text, /Task news for you/);
+
+  // 5. person unblocks their own task when route() pings owner (via from=) and routeHandoff would ping the same agent: one line, not two
+  const s5 = setup();
+  await feed(s5, taskEv('task.unblocked', { id: 34, by: null, taskBy: null, forAgent: 'scribe', needs: ['5'], labels: { from: 'scribe' } }));
+  await feed(s5, taskEv('task.ready', { id: 34, by: null, forAgent: 'scribe', needs: ['5'], labels: { from: 'scribe' } }));
+  assert.equal(s5.relay.held.scribe.items.length, 1);
+  await s5.relay.flushHeld(true);
+  assert.equal(s5.command.calls.length, 1);
+  assert.equal(s5.command.calls[0].items.length, 1);
+  assert.match(s5.command.calls[0].text, /thread #34: task unblocked; ready: what it waited on is done/);
+  assert.doesNotMatch(s5.command.calls[0].text, /Task news for you/);
+
+  // 6. person unblocks their own task when fallback and task.for are different agents: each gets one item
+  const s6 = setup({ fallback: 'lead' });
+  s6.claude.up = true;
+  await feed(s6, taskEv('task.unblocked', { id: 35, by: null, taskBy: null, forAgent: 'hook', needs: ['5'] }));
+  await feed(s6, taskEv('task.ready', { id: 35, by: null, forAgent: 'hook', needs: ['5'] }));
+  assert.equal(s6.relay.held.lead.items.length, 1);
+  assert.equal(s6.relay.held.hook.items.length, 1);
+  await s6.relay.flushHeld(true);
+  assert.equal(s6.claude.calls.length, 1);
+  assert.equal(s6.webhook.calls.length, 1);
+  assert.equal(s6.webhook.calls[0].items.length, 1);
 });
 
 // ---------------------------------------------------------------- 6. webhook busy and backoff
@@ -555,6 +847,26 @@ test('loaded state from disk normalizes maps to null-prototype objects and stays
   await s.relay.flushHeld(true);
   assert.deepEqual(s.claude.calls.map((c) => c.agent), ['lead']);
   assert.ok(s.board.rec.replies.some((r) => r.text.includes('`constructor` is not in the relay\'s config')));
+});
+
+test('a state saved by the previous version with a pending person reply still wakes a tool on retry, while old who:"board" handoffs stay blocked', async () => {
+  const s = setup();
+  fs.mkdirSync(s.cfg.stateDir, { recursive: true });
+  const disk = {
+    cursor: '12',
+    held: {},
+    inflight: [],
+    pending: [
+      { agent: 'hook', items: [{ thread: '20', post: '21', what: 'reply' }], since: s.t.now - 200_000, tried: s.t.now - 200_000, why: 'busy' },
+      { agent: 'tool2', items: [{ thread: '22', post: null, what: 'ready', who: 'board', byPerson: false }], since: s.t.now - 200_000, tried: s.t.now - 200_000, why: 'busy' },
+    ],
+  };
+  fs.writeFileSync(s.relay.statePath, JSON.stringify(disk));
+  s.relay.load();
+  await s.relay.retryPending();
+  assert.deepEqual(s.webhook.calls.map((c) => [c.agent, c.items.map((i) => i.thread)]), [['hook', ['20']]]);
+  assert.equal(s.relay.state.pending.length, 0);
+  assert.ok(s.board.rec.replies.some((r) => r.thread === '22' && /stopped trying to wake `tool2`/.test(r.text)));
 });
 
 test('normalize rejects Object.prototype property names for fallback and settings keys', () => {

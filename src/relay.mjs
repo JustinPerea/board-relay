@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { configStamp, loadConfig, profileOf, isPerson } from './config.mjs';
-import { route, routeAgentPost, routeHandoff, routeSchedule, CLOSING, causedByTool } from './route.mjs';
+import { route, routeAgentPost, routeHandoff, routeSchedule, CLOSING, ID_RE, isTool, mayWakeTool } from './route.mjs';
 import * as limits from './limits.mjs';
 import { pingText, wakePrompt, when } from './ping.mjs';
 import * as queue from './queue.mjs';
@@ -29,6 +29,8 @@ const n = (x) => {
   const v = Number(x);
   return Number.isFinite(v) ? v : -1;
 };
+const cursorNum = (ev) => (ID_RE.test(String(ev?.cursor ?? '')) ? Number(ev.cursor) : null);
+const READY_TRIGGERS = new Set(['task.created', 'task.unblocked', 'task.needs_changed', 'task.completed']);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export class Relay {
@@ -53,6 +55,8 @@ export class Relay {
     this.busy = { tick: false, retry: false, wakes: false };
     this.lastRetry = 0;
     this.saved = '';
+    // Preceding task event that can append `task.ready` right after itself (not persisted across restarts).
+    this.readyTrigger = null;
   }
 
   // ------------------------------------------------------------ state and log
@@ -80,6 +84,7 @@ export class Relay {
     }
     this.state.inflight = [];
     this.held = this.state.held;
+    this.readyTrigger = null;
     return this.state;
   }
 
@@ -99,25 +104,63 @@ export class Relay {
   /** Route one event into the held pings. Returns the [agent, item] pairs it added. */
   async onEvent(ev) {
     const cfg = this.cfg;
-    const msg = ev.message ?? {};
-    const byPerson = isPerson(msg.by) || isPerson(ev.payload?.by);
+    const type = ev?.type ?? '';
+    const msg = ev?.message ?? {};
+    const payload = ev?.payload ?? {};
+    // Link `task.ready` (which carries no `by`) to the task event that appended it in the same write:
+    // consecutive log cursor (`prev + 1`), and either the same task (`task.created`, `task.unblocked`,
+    // `task.needs_changed`) or a completed need (`task.completed`, which may ready several waiting tasks
+    // back to back). Anything else leaves `readyTrigger` null, which fails closed for tools.
+    const cur = cursorNum(ev);
+    const tid = String(payload.id ?? msg.id ?? '');
+    let readyTrigger = null;
+    if (type === 'task.ready') {
+      const prev = this.readyTrigger;
+      const adjacent = prev !== null && cur !== null && cur === prev.cursor + 1;
+      const needs = ('needs' in payload ? payload.needs : msg.task?.needs) ?? [];
+      const linked = adjacent && (prev.type === 'task.completed'
+        ? Array.isArray(needs) && needs.map(String).includes(prev.id)
+        : prev.id === tid);
+      if (linked) {
+        readyTrigger = prev;
+        this.readyTrigger = prev.type === 'task.completed' ? { ...prev, cursor: cur } : null;
+      } else {
+        this.readyTrigger = null;
+      }
+    } else if (READY_TRIGGERS.has(type) && ID_RE.test(tid) && cur !== null) {
+      this.readyTrigger = { type, id: tid, by: payload.by ?? null, cursor: cur, told: new Map() };
+    } else {
+      this.readyTrigger = null;
+    }
+
+    const byPerson = isPerson(msg.by) || isPerson(payload.by);
     const author = String(msg.by?.profile ?? '').toLowerCase();
-    const byAgent = ev.type === 'message.posted' && cfg.agentPosts.enabled && Object.hasOwn(cfg.agents, author) && !byPerson;
+    const byAgent = type === 'message.posted' && cfg.agentPosts.enabled && Object.hasOwn(cfg.agents, author) && !byPerson;
     const thread = (byPerson || byAgent) && msg.id ? (await this.board.readThread(msg.re ?? msg.id)).messages : Object.create(null);
     // a person's own post or task action, not a reaction or an agent's action on the person's post
-    const personActed = ev.type === 'message.posted' || ev.type === 'message.edited' ? isPerson(msg.by)
-      : ev.type?.startsWith('task.') && isPerson(ev.payload?.by);
+    const personActed = type === 'message.posted' || type === 'message.edited' ? isPerson(msg.by)
+      : type.startsWith('task.') && isPerson(payload.by);
     if (personActed && msg.id) limits.personActed(this.state.agentPosts, msg.re ?? msg.id);
     const [targets, item] = route(ev, thread, cfg);
     const pairs = (targets ?? []).map((a) => [a, item]);
+    if (type === 'task.unblocked' && this.readyTrigger?.type === 'task.unblocked' && this.readyTrigger.cursor === cur) {
+      for (const a of targets ?? []) this.readyTrigger.told.set(a, item);
+    }
     const notices = [];
     if (byAgent) pairs.push(...this.admitAgentPosts(routeAgentPost(ev, thread, cfg), cfg, notices));
-    const gone = ev.type === 'task.failed' || ev.type === 'task.canceled';
-    if (gone || (!byPerson && cfg.handoffs.includes(msg.channel)))
-      pairs.push(...routeHandoff(ev, gone ? await this.board.waitingOn(msg.id, profileOf) : [], cfg));
+    const gone = type === 'task.failed' || type === 'task.canceled';
+    if (type.startsWith('task.') && (gone || (!isPerson(payload.by) && cfg.handoffs.includes(msg.channel)))) {
+      let handoff = routeHandoff(ev, gone ? await this.board.waitingOn(msg.id, profileOf) : [], cfg, readyTrigger?.by ?? null);
+      if (type === 'task.created' && this.readyTrigger?.type === 'task.created' && this.readyTrigger.cursor === cur) {
+        for (const [a, i] of handoff) if (i.thread === tid) this.readyTrigger.told.set(a, i);
+      }
+      if (type === 'task.ready' && (readyTrigger?.type === 'task.unblocked' || readyTrigger?.type === 'task.created'))
+        handoff = handoff.filter(([a, i]) => !this.mergeReady(readyTrigger, a, i));
+      pairs.push(...handoff);
+    }
     pairs.push(...routeSchedule(ev, cfg));
     await schedules.onSent(this, ev);
-    if (CLOSING.includes(ev.type) && msg.id) {
+    if (CLOSING.includes(type) && msg.id) {
       const closed = msg.re ?? msg.id;
       for (const [a, t] of queue.dropClosed(this.state, closed)) this.note(`dropped agent=${a} thread=${t}: its task closed`);
       queue.dropClosedHeld(this.held, closed);
@@ -132,6 +175,20 @@ export class Relay {
     return pairs;
   }
 
+  /** When the item just routed for `task.ready` is about a task the agent was already told of by the event that
+   *  readied it (`task.unblocked` or `task.created`, same append) and that line is still held, rewrite that line
+   *  to say the task is ready and return true, so the agent gets one line. False leaves the ready item to be sent. */
+  mergeReady(trigger, agent, ready) {
+    const told = trigger.told.get(agent);
+    const h = Object.hasOwn(this.held, agent) ? this.held[agent] : null;
+    const at = told && h ? h.items.indexOf(told) : -1;
+    if (at < 0 || ready.thread !== trigger.id) return false;
+    h.items[at] = { ...told, what: trigger.type === 'task.unblocked'
+      ? 'task unblocked; ready: what it waited on is done'
+      : told.what.replace(/; it waits on .*$/, '; ready now') };
+    return true;
+  }
+
   /** The agent-post pairs the limits let through. Decided without waiting, so the counts and the held pings are
    *  saved together. A limit, a tool's post to a tool, or an agent that takes no such wakes is said once in the
    *  thread (pushed to `notices`), so the agent that posted knows its post woke nobody. */
@@ -142,15 +199,18 @@ export class Relay {
     for (const [agent, item] of pairs) {
       const entry = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent] : null;
       if (!entry) continue;
-      const fromTool = entry.tool && causedByTool(item, cfg);
-      if (!entry.wakeOnAgentPosts || fromTool) {
+      const blocked = entry.tool && !mayWakeTool(item, cfg);
+      if (!entry.wakeOnAgentPosts || blocked) {
         const told = limits.threadOf(st, item.thread, now).told;
-        const key = fromTool ? `${agent}:tool` : agent; // the two notices say different things
+        const key = blocked ? `${agent}:tool` : agent; // the two notices say different things
         if (told.includes(key)) continue;
         told.push(key);
-        this.note(`not woken agent=${agent} thread=${item.thread}: ${fromTool ? 'a tool\'s post' : 'it takes no wakes from agents\' posts'}`);
-        notices.push([item.thread, fromTool
-          ? `Relay: \`${agent}\` was not woken. A tool's post never wakes another tool, so two tools can't start each other in a loop.`
+        const fromTool = isTool(item.who, cfg);
+        this.note(`not woken agent=${agent} thread=${item.thread}: ${blocked ? (fromTool ? 'a tool\'s post' : 'only the person or a non-tool agent wakes a tool') : 'it takes no wakes from agents\' posts'}`);
+        notices.push([item.thread, blocked
+          ? fromTool
+            ? `Relay: \`${agent}\` was not woken. A tool's post never wakes another tool, so two tools can't start each other in a loop.`
+            : `Relay: \`${agent}\` was not woken. Only ${cfg.owner} or a configured non-tool agent wakes a tool.`
           : entry.tool
             ? `Relay: \`${agent}\` is a tool, and the relay wakes a tool for an agent's post only when its config sets \`wakeOnAgentPosts\` to true. To hand it work, make a task for it in a handoff channel.`
             : `Relay: \`${agent}\` is set not to be woken by agents' posts (\`wakeOnAgentPosts\` is false). To hand it work, make a task for it in a handoff channel.`]);
@@ -292,8 +352,15 @@ export class Relay {
     if (!wake) return { ok: false, why: `\`${agent}\` has no wake set up in the relay's config`, retry: false };
     if (!wake.enabled) return { ok: false, why: `\`${agent}\` is not woken by the relay (its wake is turned off)`, retry: false };
     if (entry.tool) {
-      items = items.filter((i) => !causedByTool(i, cfg));
-      if (!items.length) return { ok: false, why: 'the news came from another tool, and tools don\'t wake each other', retry: false };
+      const kept = items.filter((i) => mayWakeTool(i, cfg));
+      if (!kept.length) {
+        const fromTool = items.some((i) => (!i?.byPerson && isTool(i?.who, cfg))
+          || (Object.hasOwn(i ?? {}, 'trigger') && !i.trigger?.byPerson && isTool(i.trigger?.who, cfg)));
+        return { ok: false, why: fromTool
+          ? 'the news came from another tool, and tools don\'t wake each other'
+          : `only ${cfg.owner} or a configured non-tool agent wakes a tool`, retry: false };
+      }
+      items = kept;
     }
     const at = when(new Date(this.clock()));
     const a = this.adapters;
@@ -334,12 +401,13 @@ export class Relay {
   /** Tell the fallback agent a ping could not be delivered. Off the main path: it never waits. */
   tellFallback(fb, agent, items, why, threads) {
     const cfg = this.cfg;
-    const whose = items.some((i) => !i.who) ? `${cfg.owner} wrote to`
+    const whose = items.some((i) => !i.who && i.kind !== 'handoff') ? `${cfg.owner} wrote to`
       : items.some((i) => i.kind === 'agent') ? 'Another agent wrote to' : 'There is task news for';
     const text = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${whose} \`${agent}\` on the board and the ping was not `
       + `delivered: ${why}.\nThreads: ${threads.map((t) => '#' + t).join(', ')}\n`
       + `Read: ${cfg.agentCommand} --as ${fb} read ${threads[0]}`;
-    const wake = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb].wake : null;
+    const entry = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb] : null;
+    const wake = entry && !entry.tool ? entry.wake : null;
     if (!wake?.enabled) return;
     const go = wake.type === 'claude-session' ? this.adapters.claude.deliver(fb, text, cfg)
       : wake.type === 'command' ? this.adapters.command.deliver(fb, text, items, cfg, { configFile: this.configFile, reason: 'notice' })
@@ -352,7 +420,8 @@ export class Relay {
    *  through serial(), so it never overlaps another delivery to that agent, and it never waits. */
   tellFallbackNotice(fb, text, thread = null) {
     const cfg = this.cfg;
-    const wake = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb].wake : null;
+    const entry = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb] : null;
+    const wake = entry && !entry.tool ? entry.wake : null;
     if (!wake?.enabled) return;
     const full = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${text}`
       + (thread ? `\nRead: ${cfg.agentCommand} --as ${fb} read ${thread}` : '');
@@ -536,6 +605,7 @@ export class Relay {
         clearInterval(timer);
         signal?.removeEventListener('abort', stop);
         await chain;
+        this.readyTrigger = null;
         this.tick(reload);
         resolve();
       });

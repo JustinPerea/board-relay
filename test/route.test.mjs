@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize } from '../src/config.mjs';
-import { mentions, route, routeAgentPost, routeHandoff, routeSchedule, causedByTool } from '../src/route.mjs';
+import { mentions, route, routeAgentPost, routeHandoff, routeSchedule, isTool, mayWakeTool } from '../src/route.mjs';
 import { pingText } from '../src/ping.mjs';
 
 const cfg = normalize({
@@ -28,7 +28,7 @@ test('mentions: typed handles and the stored form, known agents only, in order, 
 
 test('a new post that names nobody goes to the fallback', () => {
   const m = post(1, person, { text: 'morning' });
-  assert.deepEqual(route(ev('message.posted', m), { 1: m }, cfg), [['lead'], { thread: '1', post: '1', what: 'new post' }]);
+  assert.deepEqual(route(ev('message.posted', m), { 1: m }, cfg), [['lead'], { thread: '1', post: '1', what: 'new post', byPerson: true }]);
 });
 
 test('with no fallback, a post that names nobody wakes nobody', () => {
@@ -70,7 +70,7 @@ test('agents\' posts, deleted posts and reactions route nowhere', () => {
 
 test('an edit is routed like a post and says so', () => {
   const m = post(1, person, { text: '@scribe edited' });
-  assert.deepEqual(route(ev('message.edited', m), { 1: m }, cfg), [['scribe'], { thread: '1', post: '1', what: 'edited post' }]);
+  assert.deepEqual(route(ev('message.edited', m), { 1: m }, cfg), [['scribe'], { thread: '1', post: '1', what: 'edited post', byPerson: true }]);
 });
 
 test('a task the person completes or unblocks wakes its owner', () => {
@@ -115,7 +115,7 @@ test('a canceled task in any channel still reaches the agents waiting on it, eve
   const out = routeHandoff(ev('task.canceled', m, { id: '30', by: person }), [['31', 'scribe']], cfg);
   assert.deepEqual(out.map(([a]) => a), ['scribe']);
   assert.equal(out[0][1].who, 'Ada');
-  assert.equal(causedByTool(out[0][1], cfg), false);
+  assert.equal(mayWakeTool(out[0][1], cfg), true);
 });
 
 test('task news outside the handoff channels is not routed', () => {
@@ -123,17 +123,128 @@ test('task news outside the handoff channels is not routed', () => {
   assert.deepEqual(routeHandoff(ev('task.created', m, { id: '7', for: 'local:user:ada+scribe', by: as('lead') }), [], cfg), []);
 });
 
-test('task.ready (the board did it) wakes the agent it is for', () => {
-  const m = task(7, 'lead', 'scribe');
-  const out = routeHandoff({ type: 'task.ready', message: m, payload: { id: '7', needs: ['5'], by: null } }, [], cfg);
-  assert.deepEqual(out.map(([a]) => a), ['scribe']);
-  assert.equal(out[0][1].who, 'board');
+test('task.ready attributes the event to both the task maker and its trigger while keeping ping text the same', () => {
+  // configured non-tool agent maker + configured non-tool trigger
+  const byLead = task(7, 'lead', 'scribe', { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+lead', for: 'local:user:ada+scribe', needs: ['5'] } });
+  const outLead = routeHandoff({ type: 'task.ready', message: byLead, payload: { id: '7', thread: '7' } }, [], cfg, as('builder'));
+  assert.deepEqual(outLead.map(([a]) => a), ['scribe']);
+  assert.equal(outLead[0][1].who, 'lead');
+  assert.equal(outLead[0][1].byPerson, false);
+  assert.deepEqual(outLead[0][1].trigger, { who: 'builder', byPerson: false });
+  assert.equal(mayWakeTool(outLead[0][1], cfg), true);
+  assert.match(pingText('scribe', [outLead[0][1]], 'now', cfg), /Task news for you on the board[\s\S]*task #7: ready: what it waited on is done; the results are in those tasks' threads \(#5\)/);
+
+  // missing/unknown trigger fails closed for tools while still routing to the agent
+  const outNoTrigger = routeHandoff({ type: 'task.ready', message: byLead, payload: { id: '7', thread: '7' } }, [], cfg);
+  assert.deepEqual(outNoTrigger.map(([a]) => a), ['scribe']);
+  assert.deepEqual(outNoTrigger[0][1].trigger, { who: null, byPerson: false });
+  assert.equal(mayWakeTool(outNoTrigger[0][1], cfg), false);
+
+  // task made by lead for lead itself still wakes lead on task.ready
+  const selfReady = task(8, 'lead', null, { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+lead', for: null, needs: ['5'] } });
+  assert.deepEqual(routeHandoff({ type: 'task.ready', message: selfReady, payload: { id: '8', thread: '8' } }, [], cfg, as('lead')).map(([a]) => a), ['lead']);
+
+  // person maker (including adopting a tool's thread) with person or non-tool trigger
+  const byPerson = { id: '9', channel: 'handoffs', by: person, labels: {},
+    task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada', for: 'local:user:ada+codex', needs: ['5'] } };
+  const outPerson = routeHandoff({ type: 'task.ready', message: byPerson, payload: { id: '9', thread: '9' } }, [], cfg, person);
+  assert.deepEqual(outPerson.map(([a]) => a), ['codex']);
+  assert.equal(outPerson[0][1].byPerson, true);
+  assert.equal(mayWakeTool(outPerson[0][1], cfg), true);
+  assert.match(pingText('codex', [outPerson[0][1]], 'now', cfg), /Task news for you on the board[\s\S]*task #9: ready:/);
+  const adoptedByPerson = { ...byPerson, id: '10', by: as('codex') };
+  const outAdoptedPerson = routeHandoff({ type: 'task.ready', message: adoptedByPerson, payload: { id: '10', thread: '10' } }, [], cfg, as('lead'));
+  assert.equal(mayWakeTool(outAdoptedPerson[0][1], cfg), true);
+
+  // person maker with tool or unconfigured trigger: fails closed for tools
+  const outPersonToolTrigger = routeHandoff({ type: 'task.ready', message: byPerson, payload: { id: '9', thread: '9' } }, [], cfg, as('codex'));
+  assert.equal(mayWakeTool(outPersonToolTrigger[0][1], cfg), false);
+  const outPersonStrangerTrigger = routeHandoff({ type: 'task.ready', message: byPerson, payload: { id: '9', thread: '9' } }, [], cfg, as('stranger'));
+  assert.equal(mayWakeTool(outPersonStrangerTrigger[0][1], cfg), false);
+
+  // tool maker (including adopting a person's thread), even with person trigger
+  const byTool = task(11, 'codex', 'scribe', { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+codex', for: 'local:user:ada+scribe', needs: ['5'] } });
+  const outTool = routeHandoff({ type: 'task.ready', message: byTool, payload: { id: '11', thread: '11' } }, [], cfg, person);
+  assert.equal(outTool[0][1].who, 'codex');
+  assert.equal(mayWakeTool(outTool[0][1], cfg), false);
+  const adoptedByTool = { ...byTool, id: '12', by: person };
+  const outAdoptedTool = routeHandoff({ type: 'task.ready', message: adoptedByTool, payload: { id: '12', thread: '12' } }, [], cfg, person);
+  assert.equal(outAdoptedTool[0][1].who, 'codex');
+  assert.equal(mayWakeTool(outAdoptedTool[0][1], cfg), false);
+
+  // unconfigured profile maker, even with person trigger
+  const byStranger = task(13, 'stranger', 'codex', { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+stranger', for: 'local:user:ada+codex', needs: ['5'] } });
+  const outStranger = routeHandoff({ type: 'task.ready', message: byStranger, payload: { id: '13', thread: '13' } }, [], cfg, person);
+  assert.equal(outStranger[0][1].who, 'stranger');
+  assert.equal(mayWakeTool(outStranger[0][1], cfg), false);
+
+  // missing or mismatched task.owner, and non-person principal kinds, are not treated as the person
+  for (const [label, taskFields] of [
+    ['missing owner', { by: 'local:user:ada' }],
+    ['mismatched owner', { owner: 'local:user:ada', by: 'local:user:other' }],
+    ['board:watch', { owner: 'board:watch:w1', by: 'board:watch:w1' }],
+    ['board:client', { owner: 'board:client:bot', by: 'board:client:bot' }],
+    ['vercel:project', { owner: 'vercel:project:prj_1:production', by: 'vercel:project:prj_1:production' }],
+    ['github:repo', { owner: 'github:repo:org/repo', by: 'github:repo:org/repo' }],
+    ['oidc', { owner: 'oidc:ci:sub', by: 'oidc:ci:sub' }],
+  ]) {
+    const m = { id: '15', channel: 'handoffs', by: person, labels: {},
+      task: { state: 'ready', for: 'local:user:ada+codex', needs: ['5'], ...taskFields } };
+    const out = routeHandoff({ type: 'task.ready', message: m, payload: { id: '15', thread: '15' } }, [], cfg, person);
+    assert.equal(out[0][1].who, null, label);
+    assert.equal(out[0][1].byPerson, false, label);
+    assert.equal(mayWakeTool(out[0][1], cfg), false, label);
+  }
+
+  // unknown maker: fails closed for tools and still renders as task news (never as the person's words)
+  const unknown = { id: '14', channel: 'handoffs', by: null, labels: {},
+    task: { state: 'ready', for: 'local:user:ada+scribe', needs: ['5'] } };
+  const outUnknown = routeHandoff({ type: 'task.ready', message: unknown, payload: { id: '14', thread: '14' } }, [], cfg, person);
+  assert.deepEqual(outUnknown.map(([a]) => a), ['scribe']);
+  assert.equal(outUnknown[0][1].who, null);
+  assert.equal(mayWakeTool(outUnknown[0][1], cfg), false);
+  const unknownPing = pingText('scribe', [outUnknown[0][1]], 'now', cfg);
+  assert.match(unknownPing, /Task news for you on the board/);
+  assert.doesNotMatch(unknownPing, /Ada wrote to you/);
 });
 
-test('news a tool caused is marked, so a tool is never woken by another tool', () => {
-  const m = task(7, 'codex', 'scribe');
-  const out = routeHandoff(ev('task.created', m, { id: '7', for: 'local:user:ada+scribe', by: as('codex') }), [], cfg);
-  assert.equal(causedByTool(out[0][1], cfg), true);
+test('isTool and mayWakeTool allow only the person and configured non-tool agents', () => {
+  assert.equal(isTool('codex', cfg), true);
+  assert.equal(isTool('CODEX', cfg), true);
+  assert.equal(isTool('lead', cfg), false);
+  assert.equal(isTool('stranger', cfg), false);
+  assert.equal(isTool(null, cfg), false);
+
+  const byTool = task(7, 'codex', 'scribe');
+  const outTool = routeHandoff(ev('task.created', byTool, { id: '7', for: 'local:user:ada+scribe', by: as('codex') }), [], cfg);
+  assert.equal(mayWakeTool(outTool[0][1], cfg), false);
+
+  const byLead = task(8, 'lead', 'codex');
+  const outLead = routeHandoff(ev('task.created', byLead, { id: '8', for: 'local:user:ada+codex', by: as('lead') }), [], cfg);
+  assert.equal(mayWakeTool(outLead[0][1], cfg), true);
+
+  const m = post(9, person, { text: '@codex check this' });
+  const [, personItem] = route(ev('message.posted', m), { 9: m }, cfg);
+  assert.equal(mayWakeTool(personItem, cfg), true);
+
+  const root = post(10, as('codex'));
+  const [, taskItem] = route(ev('task.unblocked', root, { by: person }), { 10: root }, cfg);
+  assert.equal(mayWakeTool(taskItem, cfg), true);
+
+  for (const denied of [
+    { thread: '1', post: null, what: 'ready', who: 'board', byPerson: false },
+    { thread: '1', post: null, what: 'ready', who: 'stranger', byPerson: false },
+    { thread: '1', post: null, what: 'ready', who: '', byPerson: false },
+    { thread: '1', post: null, what: 'ready', who: null, byPerson: false },
+    { thread: '1', post: null, what: 'ready' },
+    { thread: '1', post: null, what: 'ready', who: 'Ada', byPerson: true, trigger: { who: 'codex', byPerson: false } },
+    { thread: '1', post: null, what: 'ready', who: 'Ada', byPerson: true, trigger: { who: null, byPerson: false } },
+    { thread: '1', post: null, what: 'ready', who: 'Ada', byPerson: true, trigger: null },
+    { thread: '1', post: '2', what: 'scheduled', kind: 'schedule', schedule: 's1', n: 0 },
+    { thread: '1', post: null, what: 'answered, not closed', kind: 'reminder', asker: 'lead' },
+  ]) {
+    assert.equal(mayWakeTool(denied, cfg), false, JSON.stringify(denied));
+  }
 });
 
 test('a scheduled post wakes the session agent that made it, never a tool, never its mentions', () => {
@@ -229,8 +340,41 @@ test('names matching Object.prototype properties are treated as unconfigured acr
     const sp = post(30, as(name), { schedule: { id: 's1', n: 0 } });
     assert.deepEqual(routeSchedule(ev('message.posted', sp), cfg), [], `routeSchedule ${name}`);
 
-    // causedByTool(): false for unconfigured names, even with a plain agents object
-    assert.equal(causedByTool({ who: name }, cfg), false, `causedByTool cfg ${name}`);
-    assert.equal(causedByTool({ who: name }, { agents: plainAgents }), false, `causedByTool plain ${name}`);
+    // isTool() and mayWakeTool(): false for unconfigured names, even with a plain agents object
+    assert.equal(isTool(name, cfg), false, `isTool cfg ${name}`);
+    assert.equal(isTool(name, { agents: plainAgents }), false, `isTool plain ${name}`);
+    assert.equal(mayWakeTool({ who: name }, cfg), false, `mayWakeTool cfg ${name}`);
+    assert.equal(mayWakeTool({ who: name }, { agents: plainAgents }), false, `mayWakeTool plain ${name}`);
   }
+});
+
+test('task.ready with no task.by is an unknown maker, not the thread author, so it never wakes a tool', () => {
+  const m = { id: '16', channel: 'handoffs', by: person, labels: {}, task: { state: 'ready', owner: 'local:user:ada', for: 'local:user:ada+codex', needs: ['5'] } };
+  const out = routeHandoff({ type: 'task.ready', message: m, payload: { id: '16', thread: '16' } }, [], cfg, person);
+  assert.deepEqual(out.map(([a]) => a), ['codex']);
+  assert.equal(out[0][1].who, null);
+  assert.equal(out[0][1].byPerson, false);
+  assert.equal(mayWakeTool(out[0][1], cfg), false);
+  // a non-string task.by is unknown too
+  const obj = { ...m, task: { ...m.task, by: person } };
+  const outObj = routeHandoff({ type: 'task.ready', message: obj, payload: { id: '16', thread: '16' } }, [], cfg, person);
+  assert.equal(outObj[0][1].who, null);
+  assert.equal(mayWakeTool(outObj[0][1], cfg), false);
+});
+
+test('a tool may be woken on task.ready for its own task, but only when the trigger is the person or a non-tool agent', () => {
+  const own = task(17, 'codex', 'codex', { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+codex', for: 'local:user:ada+codex', needs: ['5'] } });
+  const ready = (trigger) => routeHandoff({ type: 'task.ready', message: own, payload: { id: '17', thread: '17' } }, [], cfg, trigger);
+  assert.equal(ready(person)[0][1].own, true);
+  assert.equal(mayWakeTool(ready(person)[0][1], cfg), true);
+  assert.equal(mayWakeTool(ready(as('lead'))[0][1], cfg), true);
+  assert.equal(mayWakeTool(ready(as('codex'))[0][1], cfg), false); // a tool trigger
+  assert.equal(mayWakeTool(ready(as('stranger'))[0][1], cfg), false);
+  assert.equal(mayWakeTool(ready(null)[0][1], cfg), false); // unknown trigger
+  // another tool's task for this tool is not its own
+  const cfg2 = normalize({ owner: 'Ada', agents: { codex: { tool: true }, tool2: { tool: true } } }, '/tmp');
+  const otherTool = task(19, 'tool2', 'codex', { task: { state: 'ready', owner: 'local:user:ada', by: 'local:user:ada+tool2', for: 'local:user:ada+codex', needs: ['5'] } });
+  const outOther = routeHandoff({ type: 'task.ready', message: otherTool, payload: { id: '19', thread: '19' } }, [], cfg2, person);
+  assert.notEqual(outOther[0][1].own, true);
+  assert.equal(mayWakeTool(outOther[0][1], cfg2), false);
 });
