@@ -65,6 +65,8 @@ before(async () => {
   }
 
   writeFileSync(join(dir, 'lead-inbox.sh'), `#!/bin/sh\ncat >> "${join(dir, 'lead-inbox.txt')}"\n`, { mode: 0o755 });
+  for (const tool of ['tool-a', 'tool-b'])
+    writeFileSync(join(dir, `${tool}-inbox.sh`), `#!/bin/sh\ncat >> "${join(dir, `${tool}-inbox.txt`)}"\n`, { mode: 0o755 });
   writeFileSync(join(dir, 'board-relay.json'), JSON.stringify({
     board: url,
     owner: 'Ada',
@@ -75,6 +77,8 @@ before(async () => {
     agents: {
       scribe: { wake: { type: 'command', argv: [process.execPath, join(root, 'examples/scribe.mjs')] } },
       lead: { wake: { type: 'command', argv: [join(dir, 'lead-inbox.sh')] } },
+      'tool-a': { tool: true, wake: { type: 'command', argv: [join(dir, 'tool-a-inbox.sh')] } },
+      'tool-b': { tool: true, wake: { type: 'command', argv: [join(dir, 'tool-b-inbox.sh')] } },
       away: { wake: { type: 'claude-session', name: 'Nobody Here', configDirs: [join(dir, 'no-claude')] } },
     },
   }));
@@ -150,4 +154,39 @@ test('agent-board refuses to write as the person or to another board', () => {
     { encoding: 'utf8', env: { ...process.env, BOARD_RELAY_CONFIG: join(dir, 'board-relay.json'), BOARD_PROFILE: '' } });
   assert.equal(none.status, 2);
   assert.match(none.stderr, /No profile/);
+});
+
+const inbox = (tool) => (existsSync(join(dir, `${tool}-inbox.txt`)) ? readFileSync(join(dir, `${tool}-inbox.txt`), 'utf8') : '');
+
+/** A task the person made in `lanes` and completed, to be a need that is already done. */
+async function doneTask(text) {
+  const made = await person(['tasks', 'create', 'lanes', text]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.stdout.trim().split(/\s+/)[0];
+  assert.equal((await person(['tasks', 'claim', id])).code, 0);
+  const done = await person(['tasks', 'complete', id, 'done']);
+  assert.equal(done.code, 0, done.stderr);
+  return id;
+}
+
+test('a tool is woken for a task the person made for it with needs that are already done', async () => {
+  const need = await doneTask('E2E need for a tool task');
+  const r = await person(['tasks', 'create', 'handoffs', 'Tool-b: take this', '--for', 'tool-b', '--needs', need]);
+  assert.equal(r.code, 0, r.stderr);
+  const id = r.stdout.trim().split(/\s+/)[0];
+  await until('tool-b to be woken', () => inbox('tool-b').includes(`task #${id}: ready`));
+});
+
+test('a task readied by another tool changing its needs does not wake the tool it is for', async () => {
+  const open = await person(['tasks', 'create', 'lanes', 'E2E open need']);
+  const openId = open.stdout.trim().split(/\s+/)[0];
+  const need = await doneTask('E2E done need');
+  const r = await person(['tasks', 'create', 'handoffs', 'Tool-b: wait for it', '--for', 'tool-b', '--needs', openId]);
+  assert.equal(r.code, 0, r.stderr);
+  const id = r.stdout.trim().split(/\s+/)[0];
+  const changed = agent('tool-a', ['tasks', 'needs', id, need]);
+  assert.equal(changed.status, 0, changed.stderr + changed.stdout);
+  await until('the relay to say tool-b was not woken', async () => (await thread(id)).some((x) => x.by?.profile === 'relay'
+    && /`tool-b` was not woken/.test(x.text) && /tools don't wake each other/.test(x.text)));
+  assert.ok(!inbox('tool-b').includes(`task #${id}:`), 'tool-b was not woken for that task');
 });

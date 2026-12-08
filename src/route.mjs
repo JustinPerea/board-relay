@@ -28,6 +28,12 @@ const profile = (by) => String(by?.profile ?? '').toLowerCase();
 // Ids from the board go into pings and into vb's argv, so only plain numbers are routed.
 export const ID_RE = /^\d{1,15}$/;
 const SCHEDULE_RE = /^[A-Za-z0-9_-]{1,40}$/;
+const ACTOR_ID_RE = /^[^\s:]+:\S+$/;
+// Actor prefixes vb 0.56.1 uses for non-person principals that carry no `+profile` and equal `task.owner`
+// when they make a task: `board:` (the board's own client, watchers, middleware, sync and schedules —
+// including `board:client:<profile>`, which uses `:` rather than `+`), `vercel:project:` (deployments),
+// and `github:repo:` / `oidc:` (workflows). None of these represents the person.
+const NON_PERSON_ACTOR_RE = /^(?:board:|vercel:project:|github:repo:|oidc:)/;
 
 /** The agent that owns a thread: its root's `from=` label, else the root's author. */
 export function ownerOf(root) {
@@ -67,16 +73,38 @@ export function route(event, thread, cfg) {
     if (!targets.length && cfg.fallback) targets.push(cfg.fallback);
     if (!targets.length) return [null, null];
     const what = kind === 'message.edited' ? 'edited post' : msg.re ? 'reply' : 'new post';
-    return [targets, { thread: rootId, post: String(msg.id), what }];
+    return [targets, { thread: rootId, post: String(msg.id), what, byPerson: true }];
   }
 
   if (Object.hasOwn(TASK_WORDS, kind)) {
     if (!isPerson(payload.by)) return [null, null];
     const target = owner && owner !== cfg.relay ? owner : cfg.fallback;
     if (!target) return [null, null];
-    return [[target], { thread: rootId, post: null, what: `task ${TASK_WORDS[kind]}`, event: kind }];
+    return [[target], { thread: rootId, post: null, what: `task ${TASK_WORDS[kind]}`, event: kind, byPerson: true }];
   }
   return [null, null];
+}
+
+function actorSource(by, cfg) {
+  if (!by || typeof by !== 'object') return { who: null, byPerson: false };
+  if (isPerson(by)) {
+    const actor = String(by.actor || by.principal || '');
+    if (NON_PERSON_ACTOR_RE.test(actor) || (by.principal && NON_PERSON_ACTOR_RE.test(String(by.principal))))
+      return { who: null, byPerson: false };
+    return { who: cfg.owner, byPerson: true };
+  }
+  return { who: profileOf(by), byPerson: false };
+}
+
+// Who made the task a `task.ready` is about: its own `by`, a string actor id. A missing or non-string `by` is an
+// unknown maker, never the thread's author (a thread that was adopted by a task is not its maker's).
+function taskReadySource(task, cfg) {
+  const by = task?.by;
+  if (typeof by !== 'string' || by === '') return { who: null, byPerson: false };
+  if (by.includes('+')) return { who: profileOf(by), byPerson: false };
+  if (ACTOR_ID_RE.test(by) && !NON_PERSON_ACTOR_RE.test(by) && typeof task.owner === 'string' && by === task.owner)
+    return { who: cfg.owner, byPerson: true };
+  return { who: null, byPerson: false };
 }
 
 /**
@@ -84,9 +112,10 @@ export function route(event, thread, cfg) {
  * and whoever caused it, a failed or canceled task told to the agents whose tasks still wait on it.
  *
  * dependents: [[task id, its agent]] for tasks waiting on this one; the caller looks them up. Nobody is told
- * about their own action.
+ * about their own action. readyTrigger: `payload.by` of the preceding task event that emitted `task.ready`,
+ * or null when unknown.
  */
-export function routeHandoff(event, dependents, cfg) {
+export function routeHandoff(event, dependents, cfg, readyTrigger = null) {
   const kind = event?.type ?? '';
   const msg = event?.message ?? {};
   const payload = event?.payload ?? {};
@@ -97,16 +126,23 @@ export function routeHandoff(event, dependents, cfg) {
   const task = msg.task ?? {};
   const tid = String(payload.id ?? msg.id ?? '');
   if (!ID_RE.test(tid)) return [];
-  const who = person ? cfg.owner : profileOf(payload.by); // null when the board did it (task.ready)
-  const named = who ?? 'someone';
+  const actor = person ? cfg.owner : profileOf(payload.by); // null when the board did it (task.ready)
+  const named = actor ?? 'someone';
   const maker = profileOf(task.by) ?? (PROFILE_RE.test(profile(msg.by)) ? profile(msg.by) : null);
+  const readySource = kind === 'task.ready' ? taskReadySource(task, cfg) : null;
+  const triggerSource = kind === 'task.ready' ? actorSource(readyTrigger, cfg) : null;
+  const itemWho = readySource ? readySource.who : actor;
+  const itemByPerson = readySource ? readySource.byPerson : person;
   const agent = profileOf(task.for) ?? maker;
   const needs = 'needs' in payload ? payload.needs : task.needs;
   const out = [];
 
   const tell = (target, number, what) => {
-    if (!target || target === who || out.some(([t, i]) => t === target && i.thread === number)) return;
-    const item = { thread: number, post: null, what, who: who ?? 'board', byPerson: person };
+    if (!target || target === actor || out.some(([t, i]) => t === target && i.thread === number)) return;
+    const item = { thread: number, post: null, what, kind: 'handoff', who: itemWho, byPerson: itemByPerson };
+    if (triggerSource) item.trigger = triggerSource;
+    // a tool's own task: its maker is the tool it is for, so only the trigger decides whether it is woken
+    if (readySource && target === readySource.who && isTool(target, cfg)) item.own = true;
     if (number === tid && CLOSING.includes(kind)) item.closes = true; // its news is this closing: kept although closed
     out.push([target, item]);
   };
@@ -200,8 +236,24 @@ export function outlivesClose(item, thread) {
   return String(item.thread) !== String(thread) || aboutClosing(item) || item.kind === 'schedule';
 }
 
-/** True when the item was caused by a tool (a profile marked tool: true). */
-export function causedByTool(item, cfg) {
-  const who = item.who ? String(item.who).toLowerCase() : '';
-  return Boolean(who && Object.hasOwn(cfg.agents, who) && cfg.agents[who].tool && !item.byPerson);
+function sourceMayWakeTool(src, cfg) {
+  if (!src || typeof src !== 'object') return false;
+  if (src.byPerson) return true;
+  const who = typeof src.who === 'string' ? src.who.toLowerCase() : '';
+  return Boolean(who && Object.hasOwn(cfg.agents, who) && !cfg.agents[who].tool);
+}
+
+/** True when `who` names a configured tool. */
+export function isTool(who, cfg) {
+  const name = typeof who === 'string' ? who.toLowerCase() : '';
+  return Boolean(name && Object.hasOwn(cfg.agents, name) && cfg.agents[name].tool);
+}
+
+/** True when the item's news came from the person or a configured non-tool agent, so it may wake a tool.
+ *  A `task.ready` item carries both its maker (`who`/`byPerson`) and the event that readied it (`trigger`);
+ *  both must satisfy the rule. A tool's own task (`own`) passes the maker half, never the trigger half. */
+export function mayWakeTool(item, cfg) {
+  if (item?.own !== true && !sourceMayWakeTool(item, cfg)) return false;
+  if (Object.hasOwn(item, 'trigger')) return sourceMayWakeTool(item.trigger, cfg);
+  return true;
 }

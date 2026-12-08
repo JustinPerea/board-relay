@@ -12,9 +12,9 @@ export function when(date = new Date()) {
 export function pingText(agent, items, at, cfg) {
   const sched = items.filter((it) => it.kind === 'schedule');
   const fromPerson = items.filter((it) => !it.who && it.kind !== 'schedule'
-    && it.kind !== 'reminder');
+    && it.kind !== 'reminder' && it.kind !== 'handoff');
   const fromAgents = items.filter((it) => it.kind === 'agent');
-  const news = items.filter((it) => it.who && it.kind !== 'schedule' && it.kind !== 'agent' && it.kind !== 'reminder');
+  const news = items.filter((it) => (it.who || it.kind === 'handoff') && it.kind !== 'schedule' && it.kind !== 'agent' && it.kind !== 'reminder');
   const remind = items.filter((it) => it.kind === 'reminder');
   const parts = [];
   if (fromPerson.length) parts.push(personText(agent, fromPerson, at, cfg));

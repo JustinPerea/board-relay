@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { normalize, ConfigError, AGENT_POSTS } from '../src/config.mjs';
-import { routeAgentPost, causedByTool } from '../src/route.mjs';
+import { routeAgentPost, mayWakeTool } from '../src/route.mjs';
 import * as limits from '../src/limits.mjs';
 import { pingText } from '../src/ping.mjs';
 import { Relay } from '../src/relay.mjs';
@@ -92,7 +92,7 @@ test('route: what agent posts wake nobody', () => {
 test('route: a tool\'s post is still a tool\'s doing, so tools don\'t wake each other through it', () => {
   const m = post(1, as('hook'), { text: '@eager' });
   const [[, item]] = routeAgentPost(ev(m), thread(m), cfg);
-  assert.equal(causedByTool(item, cfg), true);
+  assert.equal(mayWakeTool(item, cfg), false);
 });
 
 // ---------------------------------------------------------------- limits
@@ -350,4 +350,13 @@ test('relay: a tool-to-tool notice doesn\'t silence the opt-out notice for the s
   assert.equal(s.rec.replies.length, 2);
   assert.match(s.rec.replies[0].text, /A tool's post never wakes another tool/);
   assert.match(s.rec.replies[1].text, /`hook` is a tool, and the relay wakes a tool for an agent's post only when/);
+});
+
+test('relay: admitAgentPosts (called directly with an unconfigured author, which routeAgentPost never produces) refuses to wake an opted-in tool', () => {
+  const s = setup();
+  const notices = [];
+  const admitted = s.relay.admitAgentPosts([['eager', { thread: '1', post: '2', what: '`stranger` mentioned you', who: 'stranger', kind: 'agent' }]], s.cfg, notices);
+  assert.deepEqual(admitted, []);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0][1], /Only Ada or a configured non-tool agent wakes a tool/);
 });

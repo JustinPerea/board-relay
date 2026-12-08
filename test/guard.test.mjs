@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { normalize } from '../src/config.mjs';
 import {
   BOOL_FLAGS, KNOWN, REFUSED, SHORT_BOOL_FLAGS, SHORT_VALUE_FLAGS, VALUE_FLAGS,
-  card, decide, does, expandBy, handoffCheck, isDecisionCard, ownSession, parse, pinnedProfile, withSession,
+  card, decide, does, expandBy, handoffCheck, isDecisionCard, ownSession, parse, pinnedProfile,
+  planWithSession, prepare, replaceFileWithStdin, withSession,
 } from '../src/guard.mjs';
 
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
@@ -328,10 +329,49 @@ test('caller-given session= labels are refused on every command and in tasks cre
   assert.equal(refused(['--as', 'codex', 'schedule', 'lanes', 'hi', '--in', '1h', '--label', 'kind=note']), null);
 
   assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', '-']), /stdin/);
-  assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
-    { readPlan: () => [{ text: 'a', labels: { session: 'abc' } }] }), /set by agent-board itself/);
+  assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file=-']), /stdin/);
+  for (const argv of [
+    ['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'a.json', '--file', 'b.json'],
+    ['--as', 'codex', 'tasks', 'create', 'lanes', '--file=a.json', '--file', 'b.json'],
+    ['--as', 'codex', 'tasks', 'create', 'handoffs', '--file', 'a.json', '--file=b.json'],
+  ]) {
+    let called = false;
+    assert.match(refused(argv, {}, { readPlan: () => { called = true; return []; } }), /passed more than once/, argv.join(' '));
+    assert.equal(called, false, 'two --file flags are refused before reading');
+    assert.match(refused(argv), /passed more than once/, `no readPlan: ${argv.join(' ')}`);
+  }
+
+  for (const labels of [
+    { session: 'abc' },
+    { SESSION: 'abc' },
+    { Session: 'abc' },
+    { kind: 'note', session: 'abc' },
+  ]) {
+    assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
+      { readPlan: () => [{ text: 'a', labels }] }), /set by agent-board itself/, JSON.stringify(labels));
+  }
   assert.match(refused(['--as', 'codex', 'tasks', 'create', 'handoffs', '--file=p.json'], {},
     { readPlan: () => [{ text: 'a', for: 'scribe', labels: { SESSION: 'abc' } }] }), /set by agent-board itself/);
+
+  for (const badLabels of [
+    null,
+    [],
+    ['kind=note'],
+    ['session=abc'],
+    'session=abc',
+    'kind=note',
+    42,
+    true,
+    { kind: 42 },
+    { kind: null },
+    { kind: ['note'] },
+    JSON.parse('{"__proto__":"x"}'),
+    JSON.parse('{"__proto__":{"session":"x"}}'),
+  ]) {
+    assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
+      { readPlan: () => [{ text: 'a', labels: badLabels }] }), /invalid labels/, JSON.stringify(badLabels));
+  }
+
   assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
     { readPlan: () => { throw new Error('ENOENT'); } }), /can't be read as JSON/);
   assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
@@ -339,11 +379,71 @@ test('caller-given session= labels are refused on every command and in tasks cre
   assert.match(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
     { readPlan: () => [null] }), /must be a JSON object/);
   assert.equal(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
+    { readPlan: () => [{ text: 'a' }] }), null);
+  assert.equal(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
+    { readPlan: () => [{ text: 'a', labels: {} }] }), null);
+  assert.equal(refused(['--as', 'codex', 'tasks', 'create', 'lanes', '--file', 'p.json'], {},
     { readPlan: () => [{ text: 'a', labels: { kind: 'note' } }] }), null);
   assert.equal(refused(['--as', 'codex', 'tasks', 'create', 'handoffs', '--file', 'p.json'], {},
     { readPlan: () => [{ text: 'a', for: 'scribe', labels: { kind: 'note' } }] }), null);
 
-  // Verify the CLI itself reads and checks a real plan file on disk before running vb.
+  // prepare() reads a plan once, hands vb the checked JSON via `--file -` on stdin even if the file changes afterwards,
+  // and puts a resume tool's session label into each task's `labels` instead of adding `--label`.
+  const sid = '0199a1b2-c3d4-4e5f-8a9b-0c1d2e3f4a5b';
+  let reads = 0;
+  let diskPlan = [
+    { text: 'first', for: 'scribe' },
+    { text: 'second', for: 'lead', labels: { kind: 'note' } },
+  ];
+  const readOnce = () => {
+    reads += 1;
+    const snap = structuredClone(diskPlan);
+    diskPlan = [{ text: 'changed', for: 'nobody', labels: { session: 'other' } }];
+    return snap;
+  };
+  const prepTool = prepare(
+    ['--as', 'codex', 'tasks', 'create', 'handoffs', '--file', 'plan.json'],
+    { CODEX_THREAD_ID: sid },
+    cfg,
+    { readPlan: readOnce, session: (p) => ownSession(p, cfg, { CODEX_THREAD_ID: sid }) },
+  );
+  assert.equal(prepTool.error, null);
+  assert.equal(reads, 1, 'plan file is read once');
+  assert.deepEqual(prepTool.args, ['tasks', 'create', 'handoffs', '--file', '-']);
+  assert.ok(!prepTool.args.includes('--label'), 'no --label flag with --file');
+  assert.deepEqual(JSON.parse(prepTool.input), [
+    { text: 'first', for: 'scribe', labels: { session: sid } },
+    { text: 'second', for: 'lead', labels: { kind: 'note', session: sid } },
+  ]);
+
+  // `--file=plan.json` also becomes `--file -`, and a non-resume agent gets the checked JSON without added labels.
+  const prepPlain = prepare(
+    ['--as', 'scribe', 'tasks', 'create', 'handoffs', '--file=plan.json'],
+    {},
+    cfg,
+    { readPlan: () => [{ text: 'plain', for: 'lead' }], session: (p) => ownSession(p, cfg, {}) },
+  );
+  assert.equal(prepPlain.error, null);
+  assert.deepEqual(prepPlain.args, ['tasks', 'create', 'handoffs', '--file', '-']);
+  assert.deepEqual(JSON.parse(prepPlain.input), [{ text: 'plain', for: 'lead' }]);
+
+  // Without `--file`, `tasks create` keeps adding `--label session=<sid>` and leaves stdin untouched.
+  const prepSingle = prepare(
+    ['--as', 'codex', 'tasks', 'create', 'handoffs', 'one task', '--for', 'scribe'],
+    { CODEX_THREAD_ID: sid },
+    cfg,
+    { readPlan: () => { throw new Error('should not read'); }, session: (p) => ownSession(p, cfg, { CODEX_THREAD_ID: sid }) },
+  );
+  assert.equal(prepSingle.error, null);
+  assert.equal(prepSingle.input, null);
+  assert.deepEqual(prepSingle.args, ['tasks', 'create', 'handoffs', 'one task', '--for', 'scribe', '--label', `session=${sid}`]);
+
+  assert.deepEqual(replaceFileWithStdin(['tasks', 'create', 'lanes', '--file', 'p.json', '--', '--file', 'keep']),
+    ['tasks', 'create', 'lanes', '--file', '-', '--', '--file', 'keep']);
+  assert.deepEqual(planWithSession([{ text: 'a' }, { text: 'b', labels: { kind: 'note' } }], sid),
+    [{ text: 'a', labels: { session: sid } }, { text: 'b', labels: { kind: 'note', session: sid } }]);
+
+  // Verify the CLI itself reads and checks a real plan file on disk and pipes it to vb on stdin without `--label`.
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
@@ -352,22 +452,57 @@ test('caller-given session= labels are refused on every command and in tasks cre
   try {
     const cfgFile = path.join(dir, 'board-relay.json');
     const badPlan = path.join(dir, 'bad.json');
+    const badShapePlan = path.join(dir, 'bad-shape.json');
     const brokenPlan = path.join(dir, 'broken.json');
-    fs.writeFileSync(cfgFile, JSON.stringify({ agents: { scribe: { wake: { type: 'command', argv: ['true'] } } } }));
+    const stdinCheckPlan = path.join(dir, 'stdin-check.json');
+    const bomPlan = path.join(dir, 'bom-check.json');
+    const bomBadPlan = path.join(dir, 'bom-bad.json');
+    fs.writeFileSync(cfgFile, JSON.stringify({
+      agents: {
+        scribe: { wake: { type: 'command', argv: ['true'] } },
+        codex: { tool: true, wake: { type: 'resume', argv: ['codex', 'exec', 'resume', '{session}', '-'], sessionEnv: 'CODEX_THREAD_ID', sessionPattern: UUID, cwd: dir } },
+      },
+    }));
     fs.writeFileSync(badPlan, JSON.stringify([{ text: 'hi', labels: { session: 'chosen' } }]));
+    fs.writeFileSync(badShapePlan, JSON.stringify([{ text: 'hi', labels: ['session=chosen'] }]));
     fs.writeFileSync(brokenPlan, '{not json');
+    // Unknown task key causes real vb to stop in checkPlan(plan, "stdin") before any network call, proving vb read stdin
+    // and did not fail on `--label` with `--file`.
+    fs.writeFileSync(stdinCheckPlan, JSON.stringify([{ text: 'hi', badkey: 1 }]));
+    fs.writeFileSync(bomPlan, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(JSON.stringify([{ text: 'hi', badkey: 1 }]), 'utf8')]));
+    fs.writeFileSync(bomBadPlan, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(JSON.stringify([{ text: 'hi', labels: { session: 'chosen' } }]), 'utf8')]));
     const bin = fileURLToPath(new URL('../bin/agent-board.mjs', import.meta.url));
     const cleanEnv = { ...process.env, BOARD_PROFILE: '' };
-    const run = (extra) => spawnSync(process.execPath, [bin, '--config', cfgFile, '--as', 'scribe', ...extra], { encoding: 'utf8', env: cleanEnv });
+    const run = (extra, env = cleanEnv, as = 'scribe') => spawnSync(process.execPath, [bin, '--config', cfgFile, '--as', as, ...extra], { encoding: 'utf8', env });
     const r1 = run(['tasks', 'create', 'lanes', '--file', badPlan]);
     assert.equal(r1.status, 2);
     assert.match(r1.stderr, /set by agent-board itself/);
+    const rShape = run(['tasks', 'create', 'lanes', '--file', badShapePlan]);
+    assert.equal(rShape.status, 2);
+    assert.match(rShape.stderr, /invalid labels/);
+    const rTwo = run(['tasks', 'create', 'lanes', '--file', badPlan, '--file', brokenPlan]);
+    assert.equal(rTwo.status, 2);
+    assert.match(rTwo.stderr, /passed more than once/);
+    const rStdin = run(['tasks', 'create', 'lanes', '--file', '-']);
+    assert.equal(rStdin.status, 2);
+    assert.match(rStdin.stderr, /stdin/);
     const r2 = run(['tasks', 'create', 'lanes', '--file', brokenPlan]);
     assert.equal(r2.status, 2);
     assert.match(r2.stderr, /can't be read as JSON/);
     const r3 = run(['tasks', 'create', 'lanes', '--file', path.join(dir, 'missing.json')]);
     assert.equal(r3.status, 2);
     assert.match(r3.stderr, /can't be read as JSON/);
+    const r4 = run(['tasks', 'create', 'lanes', '--file', stdinCheckPlan], { ...cleanEnv, CODEX_THREAD_ID: sid }, 'codex');
+    assert.notEqual(r4.status, 0);
+    assert.doesNotMatch(r4.stderr + r4.stdout, /--label is one task's/);
+    assert.match(r4.stderr + r4.stdout, /Unknown key "badkey" on task 1 of stdin/);
+    const rBom = run(['tasks', 'create', 'lanes', '--file', bomPlan], { ...cleanEnv, CODEX_THREAD_ID: sid }, 'codex');
+    assert.notEqual(rBom.status, 0);
+    assert.doesNotMatch(rBom.stderr + rBom.stdout, /can't be read as JSON/);
+    assert.match(rBom.stderr + rBom.stdout, /Unknown key "badkey" on task 1 of stdin/);
+    const rBomBad = run(['tasks', 'create', 'lanes', '--file', bomBadPlan]);
+    assert.equal(rBomBad.status, 2);
+    assert.match(rBomBad.stderr, /set by agent-board itself/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

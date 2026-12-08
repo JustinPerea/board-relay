@@ -111,7 +111,7 @@ async function main() {
       const agent = (rest[0] ?? '').toLowerCase();
       if (!Object.hasOwn(cfg.agents, agent)) { console.error(`board-relay: ${rest[0] ?? '(none)'} is not an agent in the config`); return 2; }
       const relay = new Relay(cfg, { configFile: file });
-      const items = [{ thread: '0', post: null, what: 'a test ping from `board-relay ping`; nothing to read, no reply needed' }];
+      const items = [{ thread: '0', post: null, what: 'a test ping from `board-relay ping`; nothing to read, no reply needed', byPerson: true }];
       if (cfg.agents[agent].wake?.type === 'resume') { console.error('board-relay: a resume wake needs a thread; reply to the tool on the board instead'); return 2; }
       const r = await relay.attempt(agent, items);
       console.log(r.ok ? `sent to ${agent}` : `not sent: ${r.why}${r.detail ? `\n${r.detail}` : ''}`);
