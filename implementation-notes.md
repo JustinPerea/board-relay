@@ -4,6 +4,7 @@ board-relay is a generic rewrite of a relay that ran for a week on one machine's
 
 ## Decisions
 
+- **One log per resumed run.** Two sessions of one agent can start in the same second. Create the usual log exclusively and try numbered names before the `.log` extension only if the name is taken. The wake record still holds the actual path, so old records, thread replies and pruning work as before.
 - **Node, not Python.** The original relay was Python. `vb serve` already requires Node (it declares 22.18+, but works from 22.20; see CI below), so a Node relay keeps the quickstart to one runtime and lets the package ship `board-relay` and `agent-board` as npm bins. No dependencies besides `@vercel/board`.
 - **Shell out to `vb`, not the library.** The relay runs the installed CLI (`dist/cli.mjs`) for every read and write, and follows `vb tail --json`. The CLI already finds the local board's token in `~/.config/board/local/`, and its JSON output is the format the upstream docs promise for watchers.
 - **Built against `@vercel/board` 0.56.1**, the latest release. `zod` is overridden to 4.6.7 because `npm audit` reports a high-severity advisory for the version `@vercel/cli-config` pulls in.

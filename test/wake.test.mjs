@@ -295,6 +295,21 @@ async function exited(running, pid) {
   if (child.exitCode === null && child.signalCode === null) await once(child, 'exit');
 }
 
+test('resume.startWake keeps separate logs for sessions started in the same second', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_700_000_000_000 });
+  const cfg = resumeCfg(tmp(), [process.execPath, '-e', 'console.log(process.argv[1])', '{session}']);
+  const running = new Map();
+  const read = readOf({});
+  const logs = [];
+  for (const sid of ['abcdef01', 'abcdef02']) {
+    const rec = await resume.startWake('codex', sid, ITEMS, 'P', cfg, { read, running });
+    await exited(running, rec.pid);
+    logs.push(rec.log);
+  }
+  assert.notEqual(logs[0], logs[1]);
+  assert.deepEqual(logs.map((log) => fs.readFileSync(log, 'utf8').trim()), ['abcdef01', 'abcdef02']);
+});
+
 test('resume.startWake records the wake; checkWakes says so when the agent never replied', async () => {
   const dir = tmp();
   const cfg = resumeCfg(dir, [process.execPath, '-e', 'setTimeout(()=>{}, 50)', '{session}']);

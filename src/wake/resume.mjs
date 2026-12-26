@@ -68,6 +68,18 @@ export function wakeEnv(env, passEnv = []) {
   return out;
 }
 
+// Sessions for the same agent can start in the same second, even across a relay restart.
+function openWakeLog(stem) {
+  for (let n = 1; ; n++) {
+    const log = n === 1 ? `${stem}.log` : `${stem}.${n}.log`;
+    try {
+      return { log, fd: openSync(log, 'wx', 0o600) };
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
+}
+
 export async function startWake(agent, sid, items, prompt, cfg, { read, configFile, env = process.env, running }) {
   const wake = Object.hasOwn(cfg.agents, agent) ? cfg.agents[agent].wake : null;
   if (!wake) throw new Error(`\`${agent}\` is not in the relay's config`);
@@ -75,14 +87,14 @@ export async function startWake(agent, sid, items, prompt, cfg, { read, configFi
   const dir = join(cfg.stateDir, 'wakes');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '');
-  const log = join(dir, `${stamp}-${agent}.log`);
+  const stem = join(dir, `${stamp}-${agent}`);
   const threads = [...new Set(items.map((i) => String(i.thread)))];
   // A thread the wake was about only for the daily reminder: the agent is asked to close the card, which posts no
   // reply, so a wake that ends without one there is not news for the card's thread (owner's decision, IN-02).
   const quiet = threads.filter((t) => items.every((i) => String(i.thread) !== t || i.kind === 'reminder'));
   const before = Object.create(null);
   for (const t of threads) before[t] = lastId((await read(t)).messages);
-  const fd = openSync(log, 'w', 0o600);
+  const { log, fd } = openWakeLog(stem);
   // the tool's own environment minus anything that would point vb elsewhere or lend it another identity
   const childEnv = { ...wakeEnv(env, wake.passEnv), BOARD_URL: cfg.board, ...(configFile ? { BOARD_RELAY_CONFIG: configFile } : {}) };
   let child;
