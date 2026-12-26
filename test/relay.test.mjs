@@ -160,6 +160,44 @@ test('when the fallback wake is off the reply makes no promise about the fallbac
   assert.doesNotMatch(s.board.rec.replies[0].text, /scribe|has been told/);
 });
 
+function disableFallback(s) {
+  const agents = baseAgents();
+  agents.scribe.wake.enabled = false;
+  s.relay.cfg = normalize({ owner: 'Ada', agents, fallback: 'scribe', stateDir: 'state' }, s.dir);
+}
+
+test('a fallback disabled while the ping is pending is omitted from the reply', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const ping = Promise.withResolvers();
+  s.claude.deliver = () => ping.promise;
+  const delivery = s.relay.deliver('lead', [{ thread: '10', what: 'new post' }]);
+  disableFallback(s);
+  ping.resolve({ ok: false, why: 'offline' });
+  await delivery;
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.doesNotMatch(s.board.rec.replies[0].text, /scribe/);
+});
+
+test('a fallback disabled between thread replies is mentioned only in the first', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const reply = s.board.reply;
+  s.board.reply = async (thread, text) => {
+    await reply(thread, text);
+    if (thread === '10') disableFallback(s);
+  };
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await feed(s, postEv({ id: 11, text: '@lead' }));
+  await s.relay.flushHeld(true);
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.deepEqual(s.board.rec.replies.map((r) => r.thread), ['10', '11']);
+  assert.match(s.board.rec.replies[0].text, /`scribe` is being asked/);
+  assert.doesNotMatch(s.board.rec.replies[1].text, /scribe/);
+});
+
 test('the reply precedes the fallback result, even when delivery fails', async () => {
   const s = setup({ fallback: 'scribe' });
   const notice = Promise.withResolvers();
