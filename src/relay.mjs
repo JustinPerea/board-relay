@@ -33,6 +33,13 @@ const cursorNum = (ev) => (ID_RE.test(String(ev?.cursor ?? '')) ? Number(ev.curs
 const READY_TRIGGERS = new Set(['task.created', 'task.unblocked', 'task.needs_changed', 'task.completed']);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
+function fallbackType(cfg, fb) {
+  const entry = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb] : null;
+  const wake = entry && !entry.tool ? entry.wake : null;
+  if (!wake?.enabled) return null;
+  return wake.type === 'claude-session' || wake.type === 'command' ? wake.type : null;
+}
+
 export class Relay {
   /**
    * cfg: a normalized config. Everything that touches the outside world can be swapped for tests:
@@ -328,7 +335,7 @@ export class Relay {
       const fb = cfg.fallback && cfg.fallback !== agent && items.some((i) => i.kind !== 'agent') ? cfg.fallback : null;
       let tail = '';
       if (r.retry && listed) tail = r.busy ? ' I\'ll try again until it goes through.' : ` I'll hold the ping until \`${agent}\` is back.`;
-      if (fb && !r.busy) tail += ` \`${fb}\` has been told.`;
+      if (fb && !r.busy && fallbackType(cfg, fb)) tail += ` \`${fb}\` is being asked.`;
       const verb = tool ? 'woken' : 'pinged';
       for (const t of threads) await this.board.reply(t, `Relay: \`${agent}\` was not ${verb}. ${cap(r.why)}.${tail}`);
       if (r.retry && listed) queue.enqueue(this.state, agent, items, r.why, this.clock());
@@ -406,13 +413,13 @@ export class Relay {
     const text = `[Board relay, automated. Not ${cfg.owner}'s word.]\n${whose} \`${agent}\` on the board and the ping was not `
       + `delivered: ${why}.\nThreads: ${threads.map((t) => '#' + t).join(', ')}\n`
       + `Read: ${cfg.agentCommand} --as ${fb} read ${threads[0]}`;
-    const entry = Object.hasOwn(cfg.agents, fb) ? cfg.agents[fb] : null;
-    const wake = entry && !entry.tool ? entry.wake : null;
-    if (!wake?.enabled) return;
-    const go = wake.type === 'claude-session' ? this.adapters.claude.deliver(fb, text, cfg)
-      : wake.type === 'command' ? this.adapters.command.deliver(fb, text, items, cfg, { configFile: this.configFile, reason: 'notice' })
-        : null;
-    go?.catch((error) => this.note(`could not tell ${fb}: ${error}`));
+    const type = fallbackType(cfg, fb);
+    if (!type) return;
+    const go = type === 'claude-session' ? this.adapters.claude.deliver(fb, text, cfg)
+      : this.adapters.command.deliver(fb, text, items, cfg, { configFile: this.configFile, reason: 'notice' });
+    go?.then((r) => {
+      if (r?.ok === false) this.note(`could not tell ${fb}: ${r.why ?? 'not delivered'}`);
+    }).catch((error) => this.note(`could not tell ${fb}: ${error}`));
   }
 
   /** Tell the fallback agent something the relay did itself, such as a schedule it could not remake. Unlike
