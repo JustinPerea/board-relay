@@ -194,8 +194,24 @@ test('a fallback disabled between thread replies is mentioned only in the first'
   assert.equal(s.command.calls.length, 0);
   assert.equal(s.relay.state.pending.length, 1);
   assert.deepEqual(s.board.rec.replies.map((r) => r.thread), ['10', '11']);
-  assert.match(s.board.rec.replies[0].text, /`scribe` is being asked/);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
   assert.doesNotMatch(s.board.rec.replies[1].text, /scribe/);
+});
+
+test('a reply describes only a fallback plan because a reload can still cancel the send', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const reply = s.board.reply;
+  s.board.reply = async (thread, text) => {
+    await reply(thread, text);
+    disableFallback(s);
+  };
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await s.relay.flushHeld(true);
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.equal(s.board.rec.replies.length, 1);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
 });
 
 test('the reply precedes the fallback result, even when delivery fails', async () => {
@@ -209,7 +225,7 @@ test('the reply precedes the fallback result, even when delivery fails', async (
   await feed(s, postEv({ id: 10, text: '@lead' }));
   await s.relay.flushHeld(true);
   assert.deepEqual(atSend, [['scribe', 1, 1]]);
-  assert.match(s.board.rec.replies[0].text, /`scribe` is being asked/);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
   notice.resolve({ ok: false, why: 'offline' });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(s.board.rec.replies.length, 1);

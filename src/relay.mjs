@@ -338,8 +338,8 @@ export class Relay {
       const verb = tool ? 'woken' : 'pinged';
       for (const t of threads) {
         // A reload can change the selected fallback's wake between replies.
-        const asking = fb && !r.busy && fallbackType(this.cfg, fb) ? ` \`${fb}\` is being asked.` : '';
-        await this.board.reply(t, `Relay: \`${agent}\` was not ${verb}. ${cap(r.why)}.${tail}${asking}`);
+        const plan = fb && !r.busy && fallbackType(this.cfg, fb) ? ` I plan to ask \`${fb}\`.` : '';
+        await this.board.reply(t, `Relay: \`${agent}\` was not ${verb}. ${cap(r.why)}.${tail}${plan}`);
       }
       if (r.retry && listed) queue.enqueue(this.state, agent, items, r.why, this.clock());
       if (fb && !r.busy) this.tellFallback(fb, agent, items, r.why, threads);
