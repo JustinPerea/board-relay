@@ -149,6 +149,89 @@ test('pings for one agent inside quietSeconds go out as one delivery', async () 
 
 // ---------------------------------------------------------------- 3. unreachable session agent
 
+test('when the fallback wake is off the reply makes no promise about the fallback', async () => {
+  const agents = baseAgents();
+  agents.scribe.wake.enabled = false;
+  const s = setup({ agents, fallback: 'scribe' });
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await s.relay.flushHeld(true);
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.doesNotMatch(s.board.rec.replies[0].text, /scribe|has been told/);
+});
+
+function disableFallback(s) {
+  const agents = baseAgents();
+  agents.scribe.wake.enabled = false;
+  s.relay.cfg = normalize({ owner: 'Ada', agents, fallback: 'scribe', stateDir: 'state' }, s.dir);
+}
+
+test('a fallback disabled while the ping is pending is omitted from the reply', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const ping = Promise.withResolvers();
+  s.claude.deliver = () => ping.promise;
+  const delivery = s.relay.deliver('lead', [{ thread: '10', what: 'new post' }]);
+  disableFallback(s);
+  ping.resolve({ ok: false, why: 'offline' });
+  await delivery;
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.doesNotMatch(s.board.rec.replies[0].text, /scribe/);
+});
+
+test('a fallback disabled between thread replies is mentioned only in the first', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const reply = s.board.reply;
+  s.board.reply = async (thread, text) => {
+    await reply(thread, text);
+    if (thread === '10') disableFallback(s);
+  };
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await feed(s, postEv({ id: 11, text: '@lead' }));
+  await s.relay.flushHeld(true);
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.deepEqual(s.board.rec.replies.map((r) => r.thread), ['10', '11']);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
+  assert.doesNotMatch(s.board.rec.replies[1].text, /scribe/);
+});
+
+test('a reply describes only a fallback plan because a reload can still cancel the send', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const reply = s.board.reply;
+  s.board.reply = async (thread, text) => {
+    await reply(thread, text);
+    disableFallback(s);
+  };
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await s.relay.flushHeld(true);
+
+  assert.equal(s.command.calls.length, 0);
+  assert.equal(s.relay.state.pending.length, 1);
+  assert.equal(s.board.rec.replies.length, 1);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
+});
+
+test('the reply precedes the fallback result, even when delivery fails', async () => {
+  const s = setup({ fallback: 'scribe' });
+  const notice = Promise.withResolvers();
+  const atSend = [];
+  s.command.deliver = (agent) => {
+    atSend.push([agent, s.board.rec.replies.length, s.relay.state.pending.length]);
+    return notice.promise;
+  };
+  await feed(s, postEv({ id: 10, text: '@lead' }));
+  await s.relay.flushHeld(true);
+  assert.deepEqual(atSend, [['scribe', 1, 1]]);
+  assert.match(s.board.rec.replies[0].text, /I plan to ask `scribe`\.$/);
+  notice.resolve({ ok: false, why: 'offline' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(s.board.rec.replies.length, 1);
+  assert.ok(s.notes.includes('could not tell scribe: offline'));
+});
+
 test('an unreachable session agent: replied, queued, fallback told, then pinged on retry', async () => {
   const s = setup({ fallback: 'scribe' });
   await feed(s, postEv({ id: 10, text: 'one @lead' }));
